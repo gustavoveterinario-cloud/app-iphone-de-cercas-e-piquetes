@@ -1,1 +1,38 @@
-# app-iphone-de-cercas-e-piquetes
+# Cercas e piquetes
+
+App web instalável (PWA) para iPhone. Sem servidor, sem conta, sem mapa de fundo: os dados ficam só no aparelho.
+
+## Publicar
+Precisa de um endereço HTTPS (o Safari só libera o GPS assim). Suba todos os arquivos desta pasta em qualquer hospedagem estática, por exemplo GitHub Pages. Nenhum dado da fazenda vai junto: a pasta só tem o programa.
+
+## Instalar
+1. Abra o endereço no Safari do iPhone, com internet.
+2. Compartilhar > Adicionar à Tela de Início.
+3. Abra pelo ícone, permita a localização (com Localização Precisa ligada).
+4. Em Arquivo, confira "App gravado no aparelho: funciona sem internet".
+5. Ponha em modo avião, abra de novo e teste no quintal antes de ir a campo.
+
+## Atualizar o programa
+Ao mudar um arquivo, troque `VERSAO` em `sw.js`. Os dados cadastrados são mantidos.
+
+## Limites
+- GPS de celular: erro típico de 3 a 5 m a céu aberto. Não serve para georreferenciamento nem divisa legal.
+- Com a tela apagada ou outro app aberto, o iPhone corta o GPS do app.
+- Apagar o ícone apaga os dados. Exporte o KMZ com frequência.
+
+## Arquivos
+`geo.js` cálculos (WGS84, UTM), `kml.js` KML/KMZ, `app.js` telas, `sw.js` uso offline, `libs.js` fflate (MIT) e geomagnetism/WMM2025 (Apache 2.0).
+
+## Desenvolvimento
+Os testes usam Playwright com Chromium e, em `geo.py`, `pyproj`. Rode na raiz:
+
+    python3 testes/geo.py
+    mkdir -p testes/saida
+    python3 testes/servidor.py & node testes/bussola.js && node testes/e2e.js $!
+
+O `e2e.js` derruba o servidor no final, para testar sem internet. Ainda não há teste em iPhone real.
+
+Para refazer `libs.js`:
+
+    npm i --no-save fflate@0.8.4 geomagnetism@0.2.0 esbuild@0.28.2
+    npx esbuild ferramentas/libs-entrada.js --bundle --minify --format=iife --target=safari15 --outfile=libs.js

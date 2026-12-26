@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Cercas</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Cercas">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#ffffff">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<canvas id="map" aria-label="Mapa da fazenda"></canvas>
+<header id="top">
+  <button id="gps" class="off"><span id="gpsAcc">Sem GPS</span><span id="gpsPos">aguardando sinal</span></button>
+  <div id="toast" role="status" aria-live="polite"></div>
+</header>
+<div id="side">
+  <button id="bFit" aria-label="Ver tudo"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+  <button id="bMe" aria-label="Centralizar em mim"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+</div>
+<div id="bottom">
+  <section id="panel" hidden></section>
+  <nav id="tabs">
+    <button data-t="medir"><svg viewBox="0 0 24 24"><path d="M5 6l13-2 2 13-14 3z"/><circle cx="5" cy="6" r="1.6"/><circle cx="18" cy="4" r="1.6"/><circle cx="20" cy="17" r="1.6"/><circle cx="6" cy="20" r="1.6"/></svg>Medir</button>
+    <button data-t="ponto"><svg viewBox="0 0 24 24"><path d="M12 21s7-6.5 7-11.5a7 7 0 0 0-14 0C5 14.5 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.3"/></svg>Ponto</button>
+    <button data-t="vistoria"><svg viewBox="0 0 24 24"><path d="M5 4v16M12 4v16M19 4v16M2 9h20M2 15h20"/></svg>Repassar</button>
+    <button data-t="lista"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>Cadastro</button>
+    <button data-t="arquivo"><svg viewBox="0 0 24 24"><path d="M7 4v13M3.5 7.5L7 4l3.5 3.5M17 20V7M13.5 16.5L17 20l3.5-3.5"/></svg>Arquivo</button>
+  </nav>
+</div>
+<div id="shade" hidden></div>
+<section id="sheet" role="dialog" aria-modal="true" hidden><div id="sheetHead"><h2 id="sheetTitle"></h2><button id="sheetClose" aria-label="Fechar">Fechar</button></div><div id="sheetBody"></div></section>
+<input type="file" id="file" multiple hidden>
+<script src="libs.js"></script><script src="geo.js"></script><script src="kml.js"></script><script src="app.js"></script>
+</body>
+</html>

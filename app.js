@@ -1,0 +1,633 @@
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  // Monta elementos sem innerHTML: nomes vindos de KMZ nunca viram HTML
+  function h(tag, props, ...ch) {
+    const e = document.createElement(tag);
+    for (const k in props || {}) {
+      const v = props[k];
+      if (v == null || v === false) continue;
+      if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v);
+    }
+    e.append(...ch.flat().filter(c => c != null && c !== false));
+    return e;
+  }
+  const nf = (v, d) => v.toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const ha = m2 => nf(m2 / 1e4, 2) + ' ha';
+  const met = m => m >= 10000 ? nf(m / 1000, 1) + ' km' : m >= 1000 ? nf(m / 1000, 2) + ' km' : nf(m, m < 20 ? 1 : 0) + ' m';
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const btn = (t, c, f, extra) => h('button', Object.assign({ className: 'btn ' + (c || ''), type: 'button', onclick: f }, extra), t);
+
+  /* ================= Banco local ================= */
+  let db;
+  const openDb = () => new Promise((ok, no) => {
+    const r = indexedDB.open('cercas', 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('items', { keyPath: 'id' }); r.result.createObjectStore('kv'); };
+    r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+  });
+  function tx(store, mode, fn) {
+    return new Promise((ok, no) => {
+      const t = db.transaction(store, mode), r = fn(t.objectStore(store));
+      t.oncomplete = () => ok(r && r.result); t.onerror = t.onabort = () => no(t.error);
+    }).catch(e => { toast('ERRO AO GRAVAR no iPhone: ' + (e && e.message || e) + '\nExporte o KMZ agora.', 15000); throw e; });
+  }
+  const saveItem = it => tx('items', 'readwrite', s => s.put(it));
+  const kvSet = (k, v) => tx('kv', 'readwrite', s => s.put(v, k));
+  const kvGet = k => tx('kv', 'readonly', s => s.get(k));
+
+  /* ================= Estado ================= */
+  const KINDS = { poly: ['Piquete', 'Área / talhão', 'Reserva / APP', 'Outro'], line: ['Cerca', 'Estrada', 'Outro'], point: ['Canto', 'Reparo na cerca', 'Porteira', 'Bebedouro', 'Cocho', 'Outro'] };
+  const TYPE = { poly: 'Piquetes e áreas', line: 'Cercas e linhas', point: 'Pontos' };
+  const cfg = { fmt: 'dec', maxAcc: 15, minDist: 3, tol: 1, avg: 10, arrive: 5, cover: 12, snap: 6 };
+  let items = [];
+  let fix = null;          // última posição: {p, acc, t, speed, course}
+  let heading = null;      // rumo verdadeiro para onde o aparelho aponta
+  let compassOn = false;
+  let mode = null;         // null | 'rec' | 'nav' | 'vist'
+  let rec = null;          // {how:'track'|'corners', pts:[[lat,lon,acc,t]], paused}
+  let nav = null;          // {id, i, route}
+  let vist = null;         // {ids:[...], cover:{id:'0101'}, t0}
+  const view = { lat: -15, lon: -54, s: 0.0002 };   // s = pixels por metro
+  let follow = true, first = true;
+  const byId = id => items.find(i => i.id === id);
+
+  /* ================= Avisos ================= */
+  let toastT;
+  function toast(m, ms) { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms || 4500); }
+  let ac;
+  function audio() { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running') ac.resume(); } catch (e) { /* sem som */ } }
+  function beep(n, f) {
+    if (navigator.vibrate) navigator.vibrate(120);
+    if (!ac) return;
+    for (let i = 0; i < (n || 1); i++) {
+      const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + i * .22;
+      o.frequency.value = f || 880; g.gain.setValueAtTime(.4, t); g.gain.exponentialRampToValueAtTime(.001, t + .18);
+      o.connect(g).connect(ac.destination); o.start(t); o.stop(t + .2);
+    }
+  }
+  document.addEventListener('click', audio);
+
+  /* ================= Tela acesa ================= */
+  let lock = null, wakeWarned = false;
+  async function wake() {
+    if (!mode) { if (lock) { lock.release(); lock = null; } return; }
+    if (lock || document.hidden || !navigator.wakeLock) return;
+    try { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); if (!mode) wake(); }
+    catch (e) { if (wakeWarned) return; wakeWarned = true; toast('Não consegui manter a tela acesa. Em Ajustes do iPhone → Tela e Brilho → Bloqueio Automático, use "Nunca" durante a medição.', 9000); }
+  }
+
+  /* ================= GPS ================= */
+  let watch = null, gpsErr = '', hiddenAt = 0;
+  const listeners = new Set();
+  function startGps() {
+    if (!navigator.geolocation) { gpsErr = 'Aparelho sem GPS'; return; }
+    if (watch != null) navigator.geolocation.clearWatch(watch);
+    watch = navigator.geolocation.watchPosition(onFix, e => {
+      gpsErr = e.code === 1 ? 'Localização bloqueada: toque aqui' : 'Procurando satélites'; drawGps();
+    }, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+  }
+  function onFix(g) {
+    const c = g.coords, prev = fix;
+    gpsErr = '';
+    fix = { p: [c.latitude, c.longitude], acc: c.accuracy, t: Date.now(), speed: c.speed, course: c.heading };
+    if (first) { first = false; if (!items.length || distToData() < 30000) { view.lat = fix.p[0]; view.lon = fix.p[1]; if (view.s < .05) view.s = .5; } else follow = false; }
+    else if (follow) { view.lat = fix.p[0]; view.lon = fix.p[1]; }
+    if (mode === 'rec') recFix();
+    if (mode === 'vist') vistFix(prev);
+    listeners.forEach(f => f(fix));
+    drawGps(); if (mode) livePanel(); draw();
+  }
+  function distToData() { return fix && items.length ? Math.min(...items.map(i => Geo.dist(fix.p, i.coords[0]))) : 0; }
+  const fresh = () => fix && Date.now() - fix.t < 10000;
+  function drawGps() {
+    const g = $('gps');
+    if (gpsErr && !fresh()) { g.className = 'off'; $('gpsAcc').textContent = 'Sem GPS'; $('gpsPos').textContent = gpsErr; return; }
+    if (!fix) return;
+    const old = !fresh();
+    g.className = old ? 'off' : fix.acc <= 6 ? '' : fix.acc <= cfg.maxAcc ? 'mid' : 'bad';
+    $('gpsAcc').textContent = old ? 'Parado' : '± ' + Math.round(fix.acc) + ' m';
+    $('gpsPos').textContent = Geo.format(fix.p, cfg.fmt);
+  }
+  setInterval(drawGps, 3000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    startGps(); wake(); audio();
+    const s = Math.round((Date.now() - hiddenAt) / 1000);
+    if (hiddenAt && s > 5 && (mode === 'rec' && !rec.paused && rec.how === 'track' || mode === 'vist')) { beep(3, 440); toast(`O app ficou ${s} s fora da tela e o GPS parou nesse tempo. Se você andou, volte até onde parou e refaça o trecho.`, 12000); }
+  });
+
+  /* Bússola: o iOS informa o norte magnético; somo a declinação local (no Centro-Oeste, perto de 17° a 20° oeste) */
+  let declin = null, declAt = null;
+  function onCompass(e) {
+    let m = null;
+    if (typeof e.webkitCompassHeading === 'number' && e.webkitCompassHeading >= 0 && !(e.webkitCompassAccuracy < 0)) m = e.webkitCompassHeading;
+    else if (e.absolute && e.alpha != null) m = 360 - e.alpha;
+    if (m == null) return;
+    const at = fix ? fix.p : [view.lat, view.lon];
+    if (declin == null || Geo.dist(at, declAt) > 50000) { declin = Libs.declinacao(at[0], at[1]); declAt = at; }
+    const so = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+    heading = (m + declin + so + 720) % 360;
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (mode === 'nav') drawArrow(); draw(); });
+  }
+  let raf = 0;
+  async function compass() {
+    if (compassOn) return;
+    const D = window.DeviceOrientationEvent; if (!D) return;
+    try { if (D.requestPermission && await D.requestPermission() !== 'granted') { toast('Sem bússola: a seta só funciona com você andando.'); return; } } catch (e) { return; }
+    compassOn = true;
+    window.addEventListener('ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation', onCompass);
+  }
+  // Andando a mais de ~4 km/h o rumo do GPS é melhor que a bússola (que sofre com arame e trator)
+  const rumo = () => fix && fresh() && fix.speed > 1.1 && fix.course != null && !isNaN(fix.course) ? fix.course : heading;
+
+  /* Média de várias leituras paradas para um canto/ponto */
+  function average(title, done) {
+    if (!fresh()) return toast('Sem sinal de GPS agora. Vá para céu aberto e espere.');
+    const got = [], t0 = Date.now();
+    const bar = h('progress', { max: cfg.avg, value: 0 }), info = h('p', { className: 'note' }, 'Fique parado sobre o ponto.');
+    let fin = false;
+    const l = f => { if (f.acc <= cfg.maxAcc) got.push(f); info.textContent = `${got.length} leituras, precisão ± ${Math.round(f.acc)} m`; };
+    const stop = () => { fin = true; listeners.delete(l); clearInterval(iv); };
+    listeners.add(l); l(fix);
+    const iv = setInterval(() => {
+      const s = (Date.now() - t0) / 1000; bar.value = s;
+      if (s < cfg.avg || fin) return;
+      stop();
+      if (!got.length) { closeSheet(true); return toast(`Precisão pior que ${cfg.maxAcc} m. O ponto não foi marcado; tente de novo em céu aberto.`, 7000); }
+      let w = 0, a = 0, b = 0, e = 0;
+      for (const f of got) { const k = 1 / (f.acc * f.acc || 1); w += k; a += f.p[0] * k; b += f.p[1] * k; e += f.acc; }
+      beep(1); closeSheet(true); done([a / w, b / w, Math.round(e / got.length * 10) / 10]);
+    }, 200);
+    sheet(title, [info, bar, h('div', { className: 'row' }, btn('Cancelar', '', () => closeSheet()))], stop);
+  }
+  // Oferece reaproveitar um canto já cadastrado, para piquetes vizinhos compartilharem a mesma divisa
+  function snap(p, done, skipId) {
+    let best = null;
+    const test = (q, n) => { const d = Geo.dist(p, q); if (d <= cfg.snap && (!best || d < best.d)) best = { q, n, d }; };
+    if (cfg.snap > 0) for (const it of items) if (it.id !== skipId) for (const q of it.coords) test(q, it.name);
+    if (!best) return done(p);
+    sheet('Já existe um canto aqui perto', [
+      h('button', { className: 'opt', onclick: () => { closeSheet(true); done([best.q[0], best.q[1], p[2]]); } }, h('b', null, 'Usar o canto existente'), h('span', null, `${best.n}, a ${nf(best.d, 1)} m. Evita fresta ou sobreposição entre vizinhos.`)),
+      h('button', { className: 'opt', onclick: () => { closeSheet(true); done(p); } }, h('b', null, 'Usar a posição nova'), h('span', null, 'São cantos diferentes.'))
+    ]);
+  }
+
+  /* ================= Mapa ================= */
+  const cv = $('map'), cx = cv.getContext('2d');
+  let W = 0, H = 0;
+  function resize() { const r = Math.min(3, devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * r; cv.height = H * r; cx.setTransform(r, 0, 0, r, 0, 0); draw(); }
+  const midY = () => (H - $('bottom').offsetHeight + 60) / 2;
+  let proj = null;
+  function setProj() { const l = Geo.local(view.lat, view.lon), my = midY(); proj = { to: p => { const q = l.xy(p); return [W / 2 + q[0] * view.s, my - q[1] * view.s]; }, from: (x, y) => l.ll([(x - W / 2) / view.s, (my - y) / view.s]) }; }
+  function path(pts, closed) { cx.beginPath(); pts.forEach((p, i) => { const q = proj.to(p); i ? cx.lineTo(q[0], q[1]) : cx.moveTo(q[0], q[1]); }); if (closed) cx.closePath(); }
+  function label(t, x, y, bold) { cx.font = (bold ? '700 ' : '600 ') + '14px -apple-system,system-ui,sans-serif'; cx.textAlign = 'center'; cx.lineWidth = 4; cx.lineJoin = 'round'; cx.strokeStyle = '#fff'; cx.strokeText(t, x, y); cx.fillStyle = '#10201a'; cx.fillText(t, x, y); }
+  function dot(p, r, c, b) { const q = proj.to(p); cx.beginPath(); cx.arc(q[0], q[1], r, 0, 7); cx.fillStyle = c; cx.fill(); cx.lineWidth = 2; cx.strokeStyle = b || '#fff'; cx.stroke(); return q; }
+  const onScreen = it => { const b = Geo.bbox(it.coords), a = proj.to([b.n, b.w]), c = proj.to([b.s, b.e]); return c[0] > -40 && a[0] < W + 40 && c[1] > -40 && a[1] < H + 40; };
+
+  function draw() {
+    if (!W) return;
+    setProj(); cx.clearRect(0, 0, W, H);
+    grid();
+    const vis = items.filter(onScreen), labels = [];
+    for (const it of vis) if (it.type === 'poly') {
+      cx.beginPath(); for (const r of [it.coords, ...(it.holes || [])]) { r.forEach((p, i) => { const q = proj.to(p); i ? cx.lineTo(q[0], q[1]) : cx.moveTo(q[0], q[1]); }); cx.closePath(); }
+      cx.fillStyle = 'rgba(46,140,92,.17)'; cx.fill('evenodd'); cx.strokeStyle = '#0b5d3b'; cx.lineWidth = 2.5; cx.lineJoin = 'round'; cx.stroke();
+      const b = Geo.bbox(it.coords), a = proj.to([b.n, b.w]), c = proj.to([b.s, b.e]);
+      if (c[0] - a[0] > 64) labels.push(it);
+    }
+    for (const it of vis) if (it.type === 'line') { path(it.coords); cx.strokeStyle = '#9a3412'; cx.lineWidth = 3; cx.lineJoin = 'round'; cx.stroke(); }
+    if (mode === 'vist') for (const id of vist.ids) {
+      const it = byId(id); if (!it) continue;
+      const s = samples(it), c = vist.cover[id] || '';
+      for (let i = 0; i < s.length; i++) { const q = proj.to(s[i]); if (q[0] < 0 || q[0] > W || q[1] < 0 || q[1] > H) continue; cx.beginPath(); cx.arc(q[0], q[1], 4, 0, 7); cx.fillStyle = c[i] === '1' ? '#0a58ca' : '#d9480f'; cx.fill(); }
+    }
+    for (const it of vis) if (it.type === 'point') { const q = dot(it.coords[0], 7, it.kind === 'Reparo na cerca' ? (it.ok && it.ok[0] ? '#5a6660' : '#b3261e') : '#7048a8'); if (view.s > .05) label(it.name, q[0], q[1] - 12); }
+    for (const it of labels) { const q = proj.to(Geo.centroid(it.coords)); label(it.name, q[0], q[1] - 3, true); label(ha(Geo.area(it.coords, it.holes)), q[0], q[1] + 15); }
+
+    if (rec) {
+      path(rec.pts); cx.strokeStyle = '#d9480f'; cx.lineWidth = 4; cx.stroke();
+      if (rec.pts.length > 2) { path([rec.pts[rec.pts.length - 1], rec.pts[0]]); cx.setLineDash([8, 7]); cx.lineWidth = 2; cx.stroke(); cx.setLineDash([]); }
+      if (rec.how === 'corners') rec.pts.forEach((p, i) => { const q = dot(p, 7, '#d9480f'); label(String(i + 1), q[0], q[1] - 12); });
+      else if (rec.pts.length) dot(rec.pts[0], 7, '#d9480f');
+    }
+    if (mode === 'nav') {
+      const it = byId(nav.id), t = it.coords[nav.i];
+      if (nav.route) it.coords.forEach((p, i) => { const q = dot(p, 8, it.ok && it.ok[i] ? '#0b5d3b' : '#fff', '#0b5d3b'); if (view.s > .04) label(String(i + 1), q[0], q[1] - 13); });
+      if (fix) { path([fix.p, t]); cx.setLineDash([10, 8]); cx.lineWidth = 3; cx.strokeStyle = '#0a58ca'; cx.stroke(); cx.setLineDash([]); }
+      const q = proj.to(t); cx.beginPath(); cx.arc(q[0], q[1], Math.max(14, cfg.arrive * view.s), 0, 7); cx.lineWidth = 3; cx.strokeStyle = '#d9480f'; cx.stroke();
+    }
+    if (fix) {
+      const q = proj.to(fix.p), r = rumo();
+      cx.beginPath(); cx.arc(q[0], q[1], fix.acc * view.s, 0, 7); cx.fillStyle = 'rgba(10,88,202,.13)'; cx.fill();
+      if (r != null) { cx.save(); cx.translate(q[0], q[1]); cx.rotate(r * Math.PI / 180); cx.beginPath(); cx.moveTo(0, -25); cx.lineTo(9, -9); cx.lineTo(-9, -9); cx.closePath(); cx.fillStyle = '#0a58ca'; cx.fill(); cx.restore(); }
+      dot(fix.p, 9, fresh() ? '#0a58ca' : '#5a6660');
+    }
+    scaleBar();
+  }
+  const nice = m => { const p = Math.pow(10, Math.floor(Math.log10(m))); return (m / p >= 5 ? 5 : m / p >= 2 ? 2 : 1) * p; };
+  function grid() {
+    const st = nice(180 / view.s) * view.s; if (!(st > 20)) return;
+    cx.strokeStyle = 'rgba(16,32,26,.07)'; cx.lineWidth = 1; cx.beginPath();
+    for (let x = W / 2 % st; x < W; x += st) { cx.moveTo(x, 0); cx.lineTo(x, H); }
+    for (let y = midY() % st; y < H; y += st) { cx.moveTo(0, y); cx.lineTo(W, y); }
+    cx.stroke();
+  }
+  function scaleBar() {
+    const m = nice(130 / view.s), w = m * view.s, y = H - $('bottom').offsetHeight - 14;
+    cx.strokeStyle = '#10201a'; cx.lineWidth = 3; cx.beginPath(); cx.moveTo(14, y - 6); cx.lineTo(14, y); cx.lineTo(14 + w, y); cx.lineTo(14 + w, y - 6); cx.stroke();
+    label(m >= 1000 ? m / 1000 + ' km' : m + ' m', 14 + w / 2, y - 7);
+  }
+  function fit(list) {
+    const pts = (list || items).flatMap(i => i.coords); if (!pts.length) { if (fix) { center(); } else toast('Ainda não há nada cadastrado.'); return; }
+    const b = Geo.bbox(pts), l = Geo.local((b.s + b.n) / 2, (b.w + b.e) / 2);
+    follow = false; view.lat = (b.s + b.n) / 2; view.lon = (b.w + b.e) / 2;
+    view.s = Math.min(6, (W - 90) / Math.max(1, (b.e - b.w) * l.kx), (H - $('bottom').offsetHeight - 170) / Math.max(1, (b.n - b.s) * l.ky));
+    sideBtn(); draw();
+  }
+  function center() { follow = true; if (fix) { view.lat = fix.p[0]; view.lon = fix.p[1]; if (view.s < .05) view.s = .8; } sideBtn(); draw(); }
+  const sideBtn = () => $('bMe').classList.toggle('on', follow);
+
+  const ptr = new Map(); let moved = 0;
+  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); if (!ptr.size) moved = 0; else moved = 99; ptr.set(e.pointerId, [e.clientX, e.clientY]); });
+  cv.addEventListener('pointermove', e => {
+    const o = ptr.get(e.pointerId); if (!o) return;
+    const n = [e.clientX, e.clientY], oth = [...ptr].find(([k]) => k !== e.pointerId);
+    moved += Math.hypot(n[0] - o[0], n[1] - o[1]); if (moved < 6) return;
+    setProj();
+    if (oth) {
+      const c = oth[1], mo = [(o[0] + c[0]) / 2, (o[1] + c[1]) / 2], mn = [(n[0] + c[0]) / 2, (n[1] + c[1]) / 2];
+      zoom(Math.hypot(n[0] - c[0], n[1] - c[1]) / Math.max(1, Math.hypot(o[0] - c[0], o[1] - c[1])), mo, mn);
+    } else zoom(1, o, n);
+    ptr.set(e.pointerId, n); draw();
+  });
+  function zoom(k, from, to) {
+    const p = proj.from(from[0], from[1]); view.s = Math.max(1e-4, Math.min(40, view.s * k));
+    const l = Geo.local(p[0], p[1]), c = l.ll([(W / 2 - to[0]) / view.s, (to[1] - midY()) / view.s]);
+    view.lat = Math.max(-85, Math.min(85, c[0])); view.lon = c[1]; if (follow) { follow = false; sideBtn(); }
+  }
+  const up = e => { if (ptr.delete(e.pointerId) && e.type === 'pointerup' && moved < 6 && !ptr.size) tap(e.clientX, e.clientY); };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', e => { e.preventDefault(); setProj(); const q = [e.clientX, e.clientY]; zoom(Math.exp(-e.deltaY * .0015), q, q); draw(); }, { passive: false });
+  function tap(x, y) {
+    if (mode === 'rec' || mode === 'nav') return;
+    setProj(); const p = proj.from(x, y), tol = 22 / view.s; let best = null;
+    for (const it of items) { if (it.type === 'point') { const d = Geo.dist(p, it.coords[0]); if (d < tol && (!best || d < best.d)) best = { it, d }; } }
+    if (!best) for (const it of items) if (it.type === 'line') for (let i = 1; i < it.coords.length; i++) { const d = Geo.toSegment(p, it.coords[i - 1], it.coords[i]).d; if (d < tol && (!best || d < best.d)) best = { it, d }; }
+    if (!best) { const c = items.filter(i => i.type === 'poly' && Geo.inRing(p, i.coords)).sort((a, b) => Geo.ringArea(a.coords) - Geo.ringArea(b.coords))[0]; if (c) best = { it: c }; }
+    if (best) itemSheet(best.it);
+  }
+
+  /* ================= Folha (sheet) ================= */
+  let onCloseSheet = null;
+  function sheet(title, body, onclose) {
+    if (onCloseSheet) { const f = onCloseSheet; onCloseSheet = null; f(); }
+    $('sheetTitle').textContent = title; $('sheetBody').replaceChildren(...body.flat().filter(Boolean)); $('sheetBody').scrollTop = 0;
+    $('sheet').hidden = $('shade').hidden = false; onCloseSheet = onclose || null;
+  }
+  function closeSheet() { if (document.activeElement) document.activeElement.blur(); $('sheet').hidden = $('shade').hidden = true; const f = onCloseSheet; onCloseSheet = null; if (f) f(); }
+  $('sheetClose').onclick = () => closeSheet(); $('shade').onclick = () => closeSheet();
+  const field = (l, el) => { el.id = el.id || 'f' + uid(); return [h('label', { htmlFor: el.id }, l), el]; };
+  const select = (opts, v) => h('select', null, opts.map(o => h('option', { value: Array.isArray(o) ? o[0] : o, selected: (Array.isArray(o) ? o[0] : o) === v }, Array.isArray(o) ? o[1] : o)));
+  function nextName(base) { let n = 1; const s = new Set(items.map(i => i.name)); while (s.has(base + ' ' + n)) n++; return base + ' ' + n; }
+
+  function form(it, title, done) {
+    const isNew = !byId(it.id), ks = KINDS[it.type].slice(); if (it.kind && !ks.includes(it.kind)) ks.push(it.kind);
+    const kind = select(ks, it.kind), name = h('input', { value: it.name || nextName((it.kind || ks[0]).split(' ')[0]), autocomplete: 'off' }), desc = h('textarea', { value: it.desc || '' });
+    let auto = name.value; desc.style.minHeight = '80px';
+    kind.onchange = () => { if (isNew && name.value === auto) auto = name.value = nextName(kind.value.split(' ')[0]); };
+    let salvo = false;
+    const save = async () => {
+      if (salvo) return; salvo = true;
+      it.kind = kind.value; it.name = name.value.trim() || auto; it.desc = desc.value.trim();
+      try { await saveItem(it); } catch (e) { salvo = false; return; }
+      if (isNew) items.push(it);
+      closeSheet(); draw(); if (done) done(it); else toast(it.name + ' salvo.');
+    };
+    sheet(title, [
+      it.type === 'poly' && h('p', { className: 'big' }, h('div', null, h('b', null, ha(Geo.area(it.coords, it.holes))), h('span', null, 'área')), h('div', null, h('b', null, met(Geo.length(it.coords, true))), h('span', null, 'perímetro'))),
+      field('Tipo', kind), field('Nome', name), field('Observação', desc),
+      h('div', { className: 'row' }, btn('Salvar', 'p', save))
+    ]);
+  }
+
+  /* ================= Painel do modo ativo ================= */
+  function setMode(m) { mode = m; $('tabs').hidden = !!m; $('panel').hidden = !m; $('panel').className = ''; if (m) buildPanel(); wake(); draw(); }
+  let live = {};
+  const stat = (k, l) => h('div', null, live[k] = h('b', null, '–'), h('span', null, l));
+  function buildPanel() {
+    live = {}; const P = { replaceChildren: (...c) => $('panel').replaceChildren(...c.filter(Boolean)) };
+    if (mode === 'rec') {
+      P.replaceChildren(
+        h('div', { className: 'big' }, stat('area', 'área, se fechar aqui'), stat('len', 'percorrido'), stat('n', rec.how === 'corners' ? 'cantos' : 'pontos')),
+        live.warn = h('p', { className: 'alert', hidden: true }),
+        rec.how === 'corners' ? btn('Marcar canto aqui', 'p', () => average('Marcando canto ' + (rec.pts.length + 1), p => snap(p, q => { rec.pts.push([q[0], q[1], q[2], Date.now()]); saveRec(); livePanel(); draw(); })), { style: 'width:100%' }) : null,
+        h('div', { className: 'row' },
+          rec.how === 'corners' ? btn('Desfazer', '', () => { rec.pts.pop(); saveRec(); livePanel(); draw(); })
+            : live.pause = btn(rec.paused ? 'Continuar' : 'Pausar', '', () => { rec.paused = !rec.paused; live.pause.textContent = rec.paused ? 'Continuar' : 'Pausar'; saveRec(); livePanel(); }),
+          btn('Terminar', rec.how === 'corners' ? '' : 'p', finishRec)));
+    } else if (mode === 'nav') {
+      P.replaceChildren(
+        h('div', { className: 'nav' }, live.arrow = h('canvas', { width: 336, height: 336, 'aria-hidden': 'true' }), h('div', null, live.t = h('div', { className: 't' }), live.d = h('div', { className: 'd' }, '–'), live.s = h('div', { className: 'note', style: 'margin:4px 0 0' }))),
+        h('div', { className: 'row' }, btn('Ponto OK', 'p', navOk)),
+        h('div', { className: 'row' },
+          nav.route ? btn('Anterior', '', () => step(-1)) : null, nav.route ? btn('Pular', '', () => step(1)) : null, btn('Sair', 'd', () => { nav = null; setMode(null); })));
+    } else if (mode === 'vist') {
+      P.replaceChildren(
+        h('div', { className: 'big' }, stat('done', 'repassado'), stat('left', 'falta'), stat('pc', 'do total')),
+        h('p', { className: 'note' }, 'Laranja: falta passar. Azul: já passou.'),
+        btn('Marcar reparo aqui', 'p', () => newPoint('Reparo na cerca'), { style: 'width:100%' }),
+        h('div', { className: 'row' }, btn('Pausar e sair', '', () => { kvSet('vist', vist); setMode(null); toast('Progresso guardado. Toque em Repassar para continuar.'); }), btn('Encerrar', 'd', endVist)));
+    }
+    livePanel();
+  }
+  const put = (k, v) => { if (live[k]) live[k].textContent = v; };
+  function livePanel() {
+    if (mode === 'rec') {
+      const p = rec.pts; put('area', p.length > 2 ? ha(Geo.ringArea(p)) : '–'); put('len', met(Geo.length(p))); put('n', p.length);
+      const w = rec.paused ? 'Pausado' : fix && fix.acc > cfg.maxAcc ? `Precisão pior que ${cfg.maxAcc} m: nada está sendo gravado` : '';
+      live.warn.hidden = !w; live.warn.textContent = w;
+    } else if (mode === 'nav') navLive();
+    else if (mode === 'vist') {
+      let tot = 0, ok = 0;
+      for (const id of vist.ids) { const it = byId(id); if (!it) continue; const L = Geo.length(it.coords, it.type === 'poly'), c = vist.cover[id] || '', n = samples(it).length || 1, k = c.split('1').length - 1; tot += L; ok += L * k / n; }
+      put('done', met(ok)); put('left', met(Math.max(0, tot - ok))); put('pc', nf(tot ? ok / tot * 100 : 0, 0) + '%');
+    }
+  }
+
+  /* ---- Medir ---- */
+  const saveRec = () => kvSet('rec', rec);
+  function recFix() {
+    if (rec.how !== 'track' || rec.paused || fix.acc > cfg.maxAcc) return;
+    const l = rec.pts[rec.pts.length - 1], q = [fix.p[0], fix.p[1], Math.round(fix.acc * 10) / 10, fix.t];
+    if (l) { const d = Geo.dist(l, q), dt = (q[3] - l[3]) / 1000; if (d < cfg.minDist || d / Math.max(.5, dt) > 50) return; }
+    rec.pts.push(q); saveRec();
+  }
+  function startRec(how) { closeSheet(); if (!fix) return toast('Espere o GPS achar a posição.'); rec = { how, pts: [], paused: false, t0: Date.now() }; follow = true; saveRec(); setMode('rec'); if (how === 'track') { recFix(); livePanel(); } center(); }
+  const dropRec = () => { rec = null; kvSet('rec', null); setMode(null); };
+  function finishRec() {
+    const n = rec.pts.length, gap = n > 1 ? Geo.dist(rec.pts[0], rec.pts[n - 1]) : 0;
+    const make = type => {
+      const raw = rec.pts.map(p => [p[0], p[1], p[2]]);
+      let c = rec.how === 'track' ? Geo.simplify(raw, cfg.tol) : raw;
+      if (type === 'poly' && c.length > 3 && Geo.dist(c[0], c[c.length - 1]) < cfg.minDist) c = c.slice(0, -1);
+      if (type === 'poly' && c.length < 3) return toast('O caminho é praticamente uma reta: não forma área.');
+      form({ id: uid(), type, kind: KINDS[type][0], coords: c, created: Date.now(), how: rec.how }, type === 'poly' ? 'Novo piquete' : 'Nova cerca', it => { dropRec(); fit([it]); toast(it.name + ' salvo.'); });
+    };
+    sheet('Terminar medição', [
+      n > 2 && h('button', { className: 'opt', onclick: () => make('poly') }, h('b', null, 'Fechar como piquete'), h('span', null, `${ha(Geo.ringArea(rec.pts))}. ` + (rec.how === 'track' && gap > 15 ? `Atenção: você está a ${met(gap)} do início; esse trecho será fechado em linha reta.` : 'O último ponto será ligado ao primeiro.'))),
+      n > 1 && h('button', { className: 'opt', onclick: () => make('line') }, h('b', null, 'Salvar como cerca (linha aberta)'), h('span', null, met(Geo.length(rec.pts)))),
+      n < 2 && h('p', { className: 'note' }, 'Ainda não há pontos suficientes para salvar.'),
+      h('div', { className: 'row' }, btn('Voltar a medir', '', () => closeSheet()), btn('Descartar', 'd', () => { if (!n || confirm('Descartar esta medição?')) { closeSheet(); dropRec(); } }))
+    ]);
+  }
+
+  /* ---- Pontos e plantas ---- */
+  function newPoint(kind) {
+    average('Marcando ponto', p => form({ id: uid(), type: 'point', kind: kind || 'Canto', coords: [p], created: Date.now() }, 'Novo ponto'));
+  }
+  function typed() {
+    const ta = h('textarea', { placeholder: '21K 749123 7736456\n-20,45670 -54,61230\n20°27\'24"S 54°36\'44"O', autocapitalize: 'off', spellcheck: false }), out = h('p', { className: 'note' }), as = select([['poly', 'Planta de piquete (cantos na ordem)'], ['line', 'Linha de cerca (na ordem)'], ['point', 'Pontos soltos']], 'poly');
+    let r = { pts: [], erros: [] };
+    const read = () => {
+      r = Geo.parseCoords(ta.value); const c = r.pts.map(q => q.p), ref = fix ? fix.p : items[0] && items[0].coords[0], far = ref && c.length ? Geo.dist(ref, c[0]) : 0;
+      out.className = r.erros.length || far > 2e5 ? 'alert' : 'note';
+      out.textContent = !ta.value.trim() ? '' : `${c.length} coordenada(s) lida(s).` + (as.value === 'poly' && c.length > 2 ? ` Área: ${ha(Geo.ringArea(c))}.` : '') + (far ? ` A primeira fica a ${met(far)} daqui.` : '') + (far > 2e5 ? ' Confira o sinal de menos ou o fuso.' : '') + r.erros.map(e => `\nLinha ${e.linha}: ${e.erro}`).join('');
+      out.style.whiteSpace = 'pre-line';
+    };
+    ta.oninput = as.onchange = read;
+    sheet('Digitar coordenadas', [
+      h('p', { className: 'note' }, 'Uma por linha, em UTM com fuso, decimal ou graus. O texto que sobrar na linha vira o nome do ponto.'),
+      field('Coordenadas', ta), field('Criar como', as), out,
+      h('div', { className: 'row' }, btn('Criar', 'p', async () => {
+        read(); if (r.erros.length) return; const c = r.pts.map(q => q.p), t = as.value, min = { poly: 3, line: 2, point: 1 }[t];
+        if (c.length < min) { out.className = 'alert'; out.textContent = `São necessárias pelo menos ${min} coordenadas.`; return; }
+        const base = { type: t, kind: KINDS[t][0], created: Date.now(), how: 'planta' };
+        if (t !== 'point' || c.length === 1) return form(Object.assign({ id: uid(), coords: c, name: t === 'point' ? r.pts[0].name : '' }, base), 'Conferir e salvar', it => { fit([it]); itemSheet(it); });
+        const nv = r.pts.map((q, i) => Object.assign({}, base, { id: uid(), name: q.name || 'Ponto ' + (i + 1), coords: [q.p] }));
+        await tx('items', 'readwrite', s => { nv.forEach(i => s.put(i)); }); items.push(...nv); closeSheet(); fit(nv); toast(nv.length + ' pontos criados.');
+      }))
+    ]);
+  }
+
+  /* ---- Ir até ---- */
+  function go(it, i, route) { closeSheet(); compass(); nav = { id: it.id, i, route: !!route, hit: false }; if (route && it.ok) { const k = it.coords.findIndex((_, j) => !it.ok[j]); nav.i = k < 0 ? 0 : k; } setMode('nav'); frameNav(); }
+  function frameNav() {
+    const t = byId(nav.id).coords[nav.i]; if (!fix) return fit([{ coords: [t] }]);
+    if (Geo.dist(fix.p, t) < 1e5) fit([{ coords: [fix.p, t] }]); else fit([{ coords: [t] }]);
+  }
+  function step(d) { const n = byId(nav.id).coords.length; nav.i = (nav.i + d + n) % n; nav.hit = false; livePanel(); frameNav(); }
+  function navLive() {
+    const it = byId(nav.id), t = it.coords[nav.i], P = $('panel');
+    const okN = Object.keys(it.ok || {}).length;
+    live.t.textContent = it.type === 'point' ? it.name : `${it.name}, canto ${nav.i + 1} de ${it.coords.length}`;
+    if (!fresh()) { put('d', '–'); put('s', 'Sem sinal de GPS'); P.className = ''; return drawArrow(); }
+    const d = Geo.dist(fix.p, t), perto = d <= cfg.arrive; put('d', met(d));
+    let s = '';
+    if (nav.route && (it.type === 'poly' || nav.i > 0)) {
+      const a = it.coords[(nav.i + it.coords.length - 1) % it.coords.length], x = Geo.toSegment(fix.p, a, t);
+      if (x.t > 0 && x.t < 1 && x.d < 100) s = x.d < 1 ? 'Em cima da linha da cerca' : `Linha da cerca: ${met(x.d)} à ${x.side > 0 ? 'sua esquerda' : 'sua direita'}, indo ao canto`;
+    }
+    if (perto) s = `Chegou. Precisão do GPS agora: ± ${Math.round(fix.acc)} m`;
+    if (!s) s = `Rumo ${Math.round(Geo.bearing(fix.p, t)) % 360}°` + (nav.route ? `, ${okN} OK` : '');
+    if (it.ok && it.ok[nav.i]) s += '. Já marcado OK';
+    put('s', s); P.className = perto ? 'arr' : '';
+    if (perto && !nav.hit) { nav.hit = true; beep(3); } else if (d > cfg.arrive * 2 + 2) nav.hit = false;
+    drawArrow();
+  }
+  function drawArrow() {
+    const c = live.arrow; if (!c) return; const g = c.getContext('2d'), r = rumo(), t = byId(nav.id).coords[nav.i];
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 336, 336); g.translate(168, 168);
+    g.beginPath(); g.arc(0, 0, 158, 0, 7); g.lineWidth = 6; g.strokeStyle = '#c9d3cd'; g.stroke(); if (!fix) return;
+    g.fillStyle = '#4c5d55'; g.textAlign = 'center'; g.font = '700 34px -apple-system,sans-serif';
+    if (r == null) g.fillText('N', 0, -112);                 // sem bússola: seta relativa ao norte
+    g.rotate((Geo.bearing(fix.p, t) - (r || 0)) * Math.PI / 180);
+    g.beginPath(); g.moveTo(0, -105); g.lineTo(68, 88); g.lineTo(0, 48); g.lineTo(-68, 88); g.closePath(); g.fillStyle = '#d9480f'; g.fill();
+  }
+  async function navOk() {
+    const it = byId(nav.id), i = nav.i, d = fresh() ? Geo.dist(fix.p, it.coords[i]) : null;
+    if (d == null && !confirm('Sem GPS agora. Marcar OK mesmo assim?')) return;
+    if (d > cfg.arrive + fix.acc && !confirm(`Você ainda está a ${met(d)} do ponto. Marcar OK mesmo assim?`)) return;
+    it.ok = Object.assign({}, it.ok, { [i]: { t: new Date().toISOString(), d: d == null ? null : Math.round(d * 10) / 10 } });
+    await saveItem(it); beep(1);
+    if (!nav.route) { nav = null; setMode(null); return toast(it.name + ': OK'); }
+    const n = it.coords.length; let k = -1; for (let j = 1; j <= n; j++) if (!it.ok[(i + j) % n]) { k = (i + j) % n; break; }
+    if (k < 0) { nav = null; setMode(null); return toast(`${it.name}: todos os ${n} cantos OK.`); }
+    nav.i = k; nav.hit = false; livePanel(); frameNav();
+  }
+
+  /* ---- Repassar cercas ---- */
+  const sc = new Map();
+  function samples(it) { const k = JSON.stringify(it.coords).length + ':' + it.coords[0] + it.coords[it.coords.length - 1]; let c = sc.get(it.id); if (!c || c.k !== k) sc.set(it.id, c = { k, s: Geo.densify(it.coords, it.type === 'poly', 10) }); return c.s; }
+  let vSave = 0;
+  function vistFix(prev) {
+    if (fix.acc > cfg.maxAcc) return;
+    const a = prev && prev.acc <= cfg.maxAcc && fix.t - prev.t < 10000 && Geo.dist(prev.p, fix.p) < 100 ? prev.p : fix.p;
+    let ch = false;
+    const dLat = 150 / 110000, dLon = dLat / Math.cos(fix.p[0] * Math.PI / 180);
+    for (const id of vist.ids) {
+      const it = byId(id); if (!it) continue; const s = samples(it); let c = vist.cover[id];
+      if (!c || c.length !== s.length) c = '0'.repeat(s.length);
+      let arr = null;
+      for (let i = 0; i < s.length; i++) if (c[i] === '0' && Math.abs(s[i][0] - fix.p[0]) < dLat && Math.abs(s[i][1] - fix.p[1]) < dLon && Geo.toSegment(s[i], a, fix.p).d <= cfg.cover) { arr = arr || c.split(''); arr[i] = '1'; ch = true; }
+      vist.cover[id] = arr ? arr.join('') : c;
+    }
+    if (ch && Date.now() - vSave > 3000) { vSave = Date.now(); kvSet('vist', vist); }
+  }
+  function vistSheet() {
+    const l = items.filter(i => i.type === 'poly' || i.type === 'line' && i.kind !== 'Estrada'); if (!l.length) return toast('Cadastre ou importe piquetes e cercas primeiro.');
+    const start = ids => { closeSheet(); vist = { ids, cover: {}, t0: Date.now() }; kvSet('vist', vist); setMode('vist'); fit(ids.map(byId)); };
+    const cks = l.sort(byName).map(it => h('label', { style: 'display:flex;gap:12px;align-items:center;min-height:48px;margin:0;font-size:17px;border-bottom:1px solid var(--line)' }, h('input', { type: 'checkbox', value: it.id, style: 'width:26px;min-height:26px;flex:none' }), `${it.name} (${met(Geo.length(it.coords, it.type === 'poly'))})`));
+    const near = fix && l.filter(i => Geo.dist(fix.p, i.coords[0]) < 50000).length;
+    sheet('Repassar cercas', [
+      h('p', { className: 'note' }, `O app marca o trecho de cerca quando você passa a até ${cfg.cover} m dele. Divisa entre dois piquetes conta nos dois.`),
+      vist && h('button', { className: 'opt', onclick: () => { closeSheet(); vist.ids = vist.ids.filter(byId); if (!vist.ids.length) { vist = null; kvSet('vist', null); return toast('As cercas dessa volta foram excluídas.'); } setMode('vist'); fit(vist.ids.map(byId)); } }, h('b', null, 'Continuar a volta anterior'), h('span', null, 'Começou em ' + new Date(vist.t0).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))),
+      h('button', { className: 'opt', onclick: () => { if (!vist || confirm('Começar do zero? O progresso anterior será apagado.')) start(l.map(i => i.id)); } }, h('b', null, 'Repassar tudo'), h('span', null, `${l.length} piquetes e cercas`)),
+      near === 0 && h('p', { className: 'alert' }, 'Os itens cadastrados estão a mais de 50 km daqui.'),
+      h('h3', null, 'Ou escolha'), cks,
+      h('div', { className: 'row' }, btn('Repassar escolhidos', 'p', () => { const ids = cks.map(c => c.firstChild).filter(c => c.checked).map(c => c.value); if (!ids.length) return toast('Marque pelo menos um.'); if (!vist || confirm('Começar do zero? O progresso anterior será apagado.')) start(ids); }))
+    ]);
+  }
+  function endVist() {
+    if (!confirm('Encerrar esta volta? O progresso será apagado; os reparos marcados continuam no Cadastro.')) return;
+    vist = null; kvSet('vist', null); setMode(null);
+  }
+
+  /* ================= Cadastro ================= */
+  const byName = (a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true });
+  const sub = it => it.type === 'poly' ? `${ha(Geo.area(it.coords, it.holes))}, perímetro ${met(Geo.length(it.coords, true))}` : it.type === 'line' ? `${it.kind || 'Linha'}, ${met(Geo.length(it.coords))}` : `${it.kind || 'Ponto'}${fix ? ', a ' + met(Geo.dist(fix.p, it.coords[0])) : ''}${it.ok && it.ok[0] ? ', OK' : ''}`;
+  function listSheet() {
+    if (!items.length) return sheet('Cadastro', [h('p', { className: 'note' }, 'Nada cadastrado. Importe um KMZ, digite as coordenadas ou meça o primeiro piquete.'), h('div', { className: 'row' }, btn('Importar', '', pick), btn('Digitar', '', typed), btn('Medir', 'p', medirSheet))]);
+    const pq = items.filter(i => i.type === 'poly' && i.kind === 'Piquete');
+    const q = h('input', { type: 'search', placeholder: 'Buscar pelo nome', 'aria-label': 'Buscar pelo nome' }), box = h('div');
+    const fill = () => box.replaceChildren(...['poly', 'line', 'point'].flatMap(t => {
+      const l = items.filter(i => i.type === t && i.name.toLowerCase().includes(q.value.toLowerCase())).sort(byName); if (!l.length) return [];
+      return [h('h3', null, `${TYPE[t]} (${l.length})`), h('ul', { className: 'list' }, l.map(it => h('li', null, h('button', { className: 'main', onclick: () => itemSheet(it) }, h('b', null, it.name), h('span', null, sub(it))), t === 'point' && h('button', { className: 'go', onclick: () => go(it, 0) }, 'Ir'))))];
+    }));
+    q.oninput = fill; fill();
+    sheet('Cadastro', [pq.length > 0 && h('p', { className: 'big' }, h('div', null, h('b', null, ha(pq.reduce((s, i) => s + Geo.area(i.coords, i.holes), 0))), h('span', null, `em ${pq.length} piquete(s)`))), q, box]);
+  }
+  async function copy(t) { try { await navigator.clipboard.writeText(t); toast('Copiado: ' + (t.length > 60 ? 'todas as coordenadas' : t)); } catch (e) { prompt('Copie o texto:', t); } }
+  function itemSheet(it) {
+    const accs = it.coords.map(c => c[2]).filter(a => a > 0), acc = accs.length === it.coords.length ? accs.reduce((a, b) => a + b, 0) / accs.length : 0;
+    const A = it.type === 'poly' ? Geo.area(it.coords, it.holes) : 0, n = it.coords.length;
+    const reload = async () => { await saveItem(it); draw(); itemSheet(it); };
+    const fmtSel = select([['dec', 'Decimal'], ['utm', 'UTM'], ['gms', 'Graus, min, seg']], cfg.fmt);
+    fmtSel.onchange = () => { cfg.fmt = fmtSel.value; kvSet('cfg', cfg); drawGps(); itemSheet(it); };
+    const okN = Object.keys(it.ok || {}).length;
+    sheet(it.name, [
+      it.type === 'poly' && h('p', { className: 'big' }, h('div', null, h('b', null, ha(A)), h('span', null, it.how === 'corners' && acc ? `área (± ${nf(Geo.areaSigma(it.coords, acc / Math.SQRT2) / 1e4, 2)} ha estimado)` : 'área')), h('div', null, h('b', null, met(Geo.length(it.coords, true))), h('span', null, 'perímetro'))),
+      it.type === 'line' && h('p', { className: 'big' }, h('div', null, h('b', null, met(Geo.length(it.coords))), h('span', null, 'comprimento'))),
+      h('p', { className: 'note' }, [it.kind, acc && `precisão média do GPS ± ${nf(acc, 1)} m`, okN && `${okN} de ${n} OK`].filter(Boolean).join(', ')),
+      it.desc && h('p', { style: 'white-space:pre-line;overflow-wrap:anywhere' }, it.desc),
+      it.type === 'point' ? btn('Ir até o ponto', 'p', () => go(it, 0), { style: 'width:100%' }) : btn(okN && okN < n ? 'Continuar canto a canto' : 'Seguir canto a canto', 'p', () => go(it, 0, true), { style: 'width:100%' }),
+      h('div', { className: 'row' }, btn('Ver no mapa', '', () => { closeSheet(); fit([it]); }), btn('Editar', '', () => form(it, 'Editar'))),
+      h('div', { className: 'row' }, btn('Exportar KMZ', '', () => exportar([it], it.name)), btn('Excluir', 'd', async () => {
+        if (!confirm(`Excluir "${it.name}"? Não dá para desfazer.`)) return;
+        await tx('items', 'readwrite', s => s.delete(it.id)); items = items.filter(i => i !== it); closeSheet(); draw(); toast(it.name + ' excluído.');
+      })),
+      okN > 0 && h('div', { className: 'row' }, btn('Limpar marcações OK', '', () => { delete it.ok; reload(); })),
+      h('h3', null, it.type === 'point' ? 'Coordenada' : `Cantos (${n})`), fmtSel,
+      h('ul', { className: 'list' }, it.coords.slice(0, 400).map((c, i) => h('li', null,
+        h('button', { className: 'main', onclick: () => vertex(it, i, reload) }, h('b', null, (it.type === 'point' ? '' : `${i + 1}. `) + Geo.format(c, cfg.fmt)), h('span', null, [it.ok && it.ok[i] && 'OK' + (it.ok[i].d != null ? ` a ${nf(it.ok[i].d, 1)} m` : ''), it.type !== 'point' && (it.type === 'poly' || i < n - 1) && `${met(Geo.dist(c, it.coords[(i + 1) % n]))} até o próximo`].filter(Boolean).join(', '))),
+        it.type !== 'point' && h('button', { className: 'go', onclick: () => go(it, i) }, 'Ir')))),
+      n > 400 && h('p', { className: 'note' }, 'Mostrando os 400 primeiros.'),
+      n > 1 && h('div', { className: 'row' }, btn('Copiar todas', '', () => copy(it.coords.map(c => Geo.format(c, cfg.fmt)).join('\n'))))
+    ]);
+  }
+  function vertex(it, i, reload) {
+    const min = { poly: 3, line: 2, point: 1 }[it.type];
+    sheet(it.type === 'point' ? it.name : `${it.name}, canto ${i + 1}`, [
+      h('p', { style: 'font-weight:700' }, Geo.format(it.coords[i], cfg.fmt)),
+      btn('Copiar coordenada', '', () => copy(Geo.format(it.coords[i], cfg.fmt)), { style: 'width:100%' }),
+      h('div', { className: 'row' }, btn('Corrigir com minha posição', '', () => average('Corrigindo posição', p => { const d = Geo.dist(p, it.coords[i]); if (!confirm(`A posição nova fica a ${met(d)} da antiga. Substituir?`)) return itemSheet(it); snap(p, q => { it.coords[i] = q; if (it.ok) delete it.ok[i]; reload(); }, it.id); }))),
+      it.coords.length > min && h('div', { className: 'row' }, btn('Remover este canto', 'd', () => { if (!confirm('Remover este canto?')) return; it.coords.splice(i, 1); delete it.ok; reload(); })),
+      h('div', { className: 'row' }, btn('Voltar', '', () => itemSheet(it)))
+    ]);
+  }
+
+  /* ================= Arquivo ================= */
+  const pick = () => { $('file').value = ''; $('file').click(); };
+  $('file').onchange = async e => {
+    const files = [...e.target.files]; let nv = [], dup = 0; const msg = [];
+    // Mesma geometria, com folga de 1e-7 grau (cerca de 1 cm) para o arredondamento do arquivo
+    const igual = (a, b) => a.type === b.type && a.coords.length === b.coords.length && a.coords.every((c, i) => Math.abs(c[0] - b.coords[i][0]) < 1e-7 && Math.abs(c[1] - b.coords[i][1]) < 1e-7);
+    for (const f of files) try {
+      const r = Kml.read(new Uint8Array(await f.arrayBuffer())); msg.push(...r.avisos);
+      if (!r.items.length) msg.push(f.name + ': nenhum ponto, linha ou polígono.');
+      for (const i of r.items) { if (items.some(x => igual(x, i)) || nv.some(x => igual(x, i))) { dup++; continue; } nv.push(Object.assign({ id: uid(), kind: KINDS[i.type][0], created: Date.now(), how: 'kmz' }, i)); }
+    } catch (err) { msg.push(`${f.name}: ${/zip|EOF|block/i.test(err.message || 'zip') ? 'arquivo corrompido ou não é KMZ/KML' : err.message}`); }
+    if (nv.length) { try { await tx('items', 'readwrite', s => { nv.forEach(i => s.put(i)); }); } catch (er) { return; } items.push(...nv); closeSheet(); fit(nv); }
+    const c = t => nv.filter(i => i.type === t).length;
+    toast([nv.length ? `Importado: áreas ${c('poly')}, linhas ${c('line')}, pontos ${c('point')}.` : 'Nada novo importado.', dup && `${dup} já existiam e foram ignorados.`, ...msg].filter(Boolean).join('\n'), 9000);
+  };
+  async function exportar(list, name, ext) {
+    if (!list.length) return toast('Não há nada para exportar.');
+    const d = new Date(), stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const fn = name.replace(/[\\/:*?"<>|]+/g, '-') + ' ' + stamp + (ext || '.kmz');
+    const f = ext === '.kml' ? new File([Kml.build(list, name)], fn, { type: 'application/vnd.google-earth.kml+xml' }) : new File([Kml.kmz(list, name)], fn, { type: 'application/vnd.google-earth.kmz' });
+    const all = list.length === items.length;
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f] }); if (all) kvSet('backup', Date.now()); return; }
+    } catch (e) { if (e.name === 'AbortError') return; }
+    const a = h('a', { href: URL.createObjectURL(f), download: fn }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); if (all) kvSet('backup', Date.now());
+  }
+  async function fileSheet() {
+    const b = await kvGet('backup'), off = await offlineOk(), F = [['maxAcc', 'Ignorar GPS com precisão pior que (m)', 3, 50], ['minDist', 'Distância entre pontos ao percorrer (m)', 1, 50], ['tol', 'Simplificar o traçado em até (m)', 0, 10], ['avg', 'Tempo parado para marcar canto (s)', 3, 120], ['snap', 'Oferecer canto existente até (m), 0 desliga', 0, 30], ['arrive', 'Avisar chegada a (m)', 1, 50], ['cover', 'Considerar cerca repassada até (m)', 3, 50]];
+    sheet('Arquivo', [
+      h('button', { className: 'opt', onclick: pick }, h('b', null, 'Importar KMZ ou KML'), h('span', null, 'Do app Arquivos, iCloud, WhatsApp salvo em Arquivos')),
+      h('button', { className: 'opt', onclick: () => exportar(items, 'Fazenda') }, h('b', null, 'Exportar tudo em KMZ'), h('span', null, b ? 'Última exportação: ' + new Date(b).toLocaleDateString('pt-BR') : 'Você ainda não exportou. Os dados existem só neste iPhone.')),
+      h('button', { className: 'opt', onclick: () => exportar(items, 'Fazenda', '.kml') }, h('b', null, 'Exportar tudo em KML'), h('span', null, 'Para programas que não abrem KMZ')),
+      h('p', { className: off ? 'note' : 'alert' }, off ? 'App gravado no aparelho: funciona sem internet.' : 'App ainda NÃO gravado para uso sem internet. Abra com internet e espere alguns segundos.'),
+      h('h3', null, 'Ajustes'),
+      F.map(([k, l, mn, mx]) => { const i = h('input', { type: 'number', inputMode: 'decimal', value: cfg[k], min: mn, max: mx, step: 'any' }); i.onchange = () => { const v = parseFloat(i.value.replace(',', '.')); if (isFinite(v)) cfg[k] = Math.max(mn, Math.min(mx, v)); i.value = cfg[k]; kvSet('cfg', cfg); }; return field(l, i); }),
+      h('p', { className: 'note' }, 'O GPS do celular erra tipicamente de 3 a 5 m a céu aberto. Serve para manejo e lotação; não serve para georreferenciamento, escritura ou disputa de divisa.')
+    ].flat(2));
+  }
+  async function offlineOk() { try { if (!navigator.serviceWorker || !navigator.serviceWorker.controller) return false; return !!(await caches.match('app.js')) && !!(await caches.match('index.html')); } catch (e) { return false; } }
+
+  /* ================= Menus ================= */
+  function medirSheet() {
+    sheet('Medir', [
+      h('button', { className: 'opt', onclick: () => startRec('corners') }, h('b', null, 'Marcar os cantos'), h('span', null, 'Melhor para cerca reta: pare em cada canto e marque. Mais preciso.')),
+      h('button', { className: 'opt', onclick: () => startRec('track') }, h('b', null, 'Percorrer a cerca'), h('span', null, 'Para cerca com curvas: ande, a cavalo ou de moto, com a tela acesa.')),
+      h('button', { className: 'opt', onclick: typed }, h('b', null, 'Digitar coordenadas'), h('span', null, 'Para lançar a planta do piquete e depois ir até cada canto.'))
+    ]);
+  }
+  const T = {
+    medir: medirSheet, vistoria: vistSheet, lista: listSheet, arquivo: fileSheet,
+    ponto: () => sheet('Ponto', [
+      h('button', { className: 'opt', onclick: () => newPoint() }, h('b', null, 'Marcar onde estou'), h('span', null, 'Canto, porteira, bebedouro, reparo')),
+      h('button', { className: 'opt', onclick: typed }, h('b', null, 'Digitar coordenadas'), h('span', null, 'UTM, decimal ou graus')),
+      h('button', { className: 'opt', onclick: listSheet }, h('b', null, 'Ir até um ponto'), h('span', null, 'Escolha no cadastro'))
+    ])
+  };
+  $('tabs').querySelectorAll('button').forEach(b => { b.onclick = () => T[b.dataset.t](); });
+  $('bFit').onclick = () => fit(mode === 'rec' && rec.pts.length ? [{ coords: rec.pts }] : null);
+  $('bMe').onclick = () => { compass(); if (!fix) { startGps(); toast('Procurando a posição…'); } center(); };
+  $('gps').onclick = () => {
+    if (!fix || gpsErr) { startGps(); return toast('Se a localização estiver bloqueada: Ajustes do iPhone → Privacidade e Segurança → Serviços de Localização → Safari (Sites) → Durante o Uso, com Localização Precisa ligada.', 12000); }
+    copy(Geo.format(fix.p, cfg.fmt));
+  };
+
+  /* ================= Início ================= */
+  (async function () {
+    addEventListener('resize', resize); new ResizeObserver(draw).observe($('bottom'));
+    db = await openDb();
+    Object.assign(cfg, await kvGet('cfg') || {});
+    items = await tx('items', 'readonly', s => s.getAll()) || [];
+    vist = await kvGet('vist') || null; rec = await kvGet('rec') || null;
+    resize(); sideBtn();
+    if (items.length) { fit(); follow = true; sideBtn(); }
+    startGps();
+    if (rec) { if (rec.how === 'track') rec.paused = true; setMode('rec'); toast(rec.how === 'track' ? 'Medição recuperada e pausada. Volte ao ponto onde parou e toque em Continuar.' : 'Medição recuperada. Continue marcando os cantos.', 9000); }
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => toast('Falha ao preparar o uso sem internet: ' + e.message, 8000));
+    const ios = /iPhone|iPad/.test(navigator.userAgent);
+    if (ios && !navigator.standalone && !rec) sheet('Instale antes de usar', [
+      h('p', null, 'No Safari, toque em Compartilhar (se não aparecer, está no botão •••) e depois em "Adicionar à Tela de Início". Abra sempre pelo ícone.'),
+      h('p', { className: 'alert' }, 'O que você cadastrar aqui no navegador não aparece no app instalado: os dados ficam separados.'),
+      h('div', { className: 'row' }, btn('Só quero olhar', '', () => closeSheet()))
+    ]);
+  })().catch(e => toast('Falha ao abrir o banco de dados: ' + (e && e.message || e), 20000));
+})();
