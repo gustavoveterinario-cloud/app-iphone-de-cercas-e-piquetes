@@ -39,13 +39,13 @@
   /* ================= Estado ================= */
   const KINDS = { poly: ['Piquete', 'Área / talhão', 'Reserva / APP', 'Outro'], line: ['Cerca', 'Estrada', 'Outro'], point: ['Canto', 'Reparo na cerca', 'Porteira', 'Bebedouro', 'Cocho', 'Outro'] };
   const TYPE = { poly: 'Piquetes e áreas', line: 'Cercas e linhas', point: 'Pontos' };
-  const cfg = { fmt: 'dec', maxAcc: 15, minDist: 3, tol: 1, avg: 10, arrive: 5, cover: 12, snap: 6 };
+  const cfg = { fmt: 'dec', maxAcc: 15, minDist: 3, tol: 1, avg: 10, arrive: 5, cover: 12, snap: 6, lado: 0, dcerca: 2 };
   let items = [];
   let fix = null;          // última posição: {p, acc, t, speed, course}
   let heading = null;      // rumo verdadeiro para onde o aparelho aponta
   let compassOn = false;
   let mode = null;         // null | 'rec' | 'nav' | 'vist'
-  let rec = null;          // {how:'track'|'corners', pts:[[lat,lon,acc,t]], paused}
+  let rec = null;          // {how:'track'|'corners', pts:[[lat,lon,acc,t,off]], off, paused}  off: metros até a cerca, + à direita
   let nav = null;          // {id, i, route}
   let vist = null;         // {ids:[...], cover:{id:'0101'}, t0}
   const view = { lat: -15, lon: -54, s: 0.0002 };   // s = pixels por metro
@@ -208,6 +208,7 @@
     if (rec) {
       path(rec.pts); cx.strokeStyle = '#d9480f'; cx.lineWidth = 4; cx.stroke();
       if (rec.pts.length > 2) { path([rec.pts[rec.pts.length - 1], rec.pts[0]]); cx.setLineDash([8, 7]); cx.lineWidth = 2; cx.stroke(); cx.setLineDash([]); }
+      if (hasOff() && rec.pts.length > 1) { path(trace(false)); cx.strokeStyle = '#0b5d3b'; cx.lineWidth = 3; cx.stroke(); }
       if (rec.how === 'corners') rec.pts.forEach((p, i) => { const q = dot(p, 7, '#d9480f'); label(String(i + 1), q[0], q[1] - 12); });
       else if (rec.pts.length) dot(rec.pts[0], 7, '#d9480f');
     }
@@ -321,6 +322,7 @@
       P.replaceChildren(
         h('div', { className: 'big' }, stat('area', 'área, se fechar aqui'), stat('len', 'percorrido'), stat('n', rec.how === 'corners' ? 'cantos' : 'pontos')),
         live.warn = h('p', { className: 'alert', hidden: true }),
+        rec.how === 'track' ? live.side = btn('', '', () => sideSheet('Daqui em diante', rec.off || 0, 'Aplicar daqui em diante', o => { rec.off = o; closeSheet(); saveRec(); livePanel(); }), { style: 'width:100%' }) : null,
         rec.how === 'corners' ? btn('Marcar canto aqui', 'p', () => average('Marcando canto ' + (rec.pts.length + 1), p => snap(p, q => { rec.pts.push([q[0], q[1], q[2], Date.now()]); saveRec(); livePanel(); draw(); })), { style: 'width:100%' }) : null,
         h('div', { className: 'row' },
           rec.how === 'corners' ? btn('Desfazer', '', () => { rec.pts.pop(); saveRec(); livePanel(); draw(); })
@@ -344,7 +346,7 @@
   const put = (k, v) => { if (live[k]) live[k].textContent = v; };
   function livePanel() {
     if (mode === 'rec') {
-      const p = rec.pts; put('area', p.length > 2 ? ha(Geo.ringArea(p)) : '–'); put('len', met(Geo.length(p))); put('n', p.length);
+      const p = rec.pts; put('area', p.length > 2 ? ha(Geo.ringArea(trace(true))) : '–'); put('len', met(Geo.length(p))); const st = offTxt(rec.off || 0); put('side', st[0].toUpperCase() + st.slice(1) + ' (mudar)'); put('n', p.length);
       const w = rec.paused ? 'Pausado' : fix && fix.acc > cfg.maxAcc ? `Precisão pior que ${cfg.maxAcc} m: nada está sendo gravado` : '';
       live.warn.hidden = !w; live.warn.textContent = w;
     } else if (mode === 'nav') navLive();
@@ -357,26 +359,60 @@
 
   /* ---- Medir ---- */
   const saveRec = () => kvSet('rec', rec);
+  const offTxt = o => o ? `cerca ${nf(Math.abs(o), 1)} m à ${o > 0 ? 'direita' : 'esquerda'}` : 'em cima da cerca';
+  const hasOff = () => rec.how === 'track' && rec.pts.some(p => p[4]);
+  // Traçado final: simplifica cada trecho de mesmo desvio e desloca até a cerca
+  let traceC = null;
+  function trace(closed) {
+    const p = rec.pts;
+    if (rec.how !== 'track') return p.map(q => [q[0], q[1], q[2]]);
+    const k = [rec.t0, p.length, closed, cfg.tol, rec.rev || 0].join(); if (traceC && traceC.k === k && traceC.r === rec) return traceC.v;
+    let c = [];
+    for (let a = 0; a < p.length;) {
+      let b = a + 1; while (b < p.length && (p[b][4] || 0) === (p[a][4] || 0)) b++;
+      const s = Geo.simplify(p.slice(Math.max(0, a - 1), b), cfg.tol); c.push(...(a ? s.slice(1) : s)); a = b;
+    }
+    // A sobra no fecho da volta tem direção aleatória e criaria um bico ao deslocar
+    if (closed) while (c.length > 3 && Geo.dist(c[0], c[c.length - 1]) < Math.max(cfg.minDist, 5)) c.pop();
+    const m = p.reduce((t, q) => t + q[2], 0) / (p.length || 1);
+    const v = hasOff() ? Geo.offset(c, c.map(q => q[4] || 0), closed).map(q => [q[0], q[1], Math.round(m * 10) / 10]) : c.map(q => [q[0], q[1], q[2]]);
+    traceC = { k, r: rec, v }; return v;
+  }
+  function sideSheet(title, cur, ok, done) {
+    let lado = Math.sign(cur); const d = h('input', { type: 'text', inputMode: 'decimal', value: String(cur ? Math.abs(cur) : cfg.dcerca).replace('.', ',') });
+    const box = h('div', { className: 'row', role: 'group', 'aria-label': 'Lado da cerca' }), dist = h('div', null, field('Distância média até a cerca (m)', d));
+    const paint = () => { [...box.children].forEach((b, i) => { const on = i - 1 === lado; b.className = 'btn' + (on ? ' p' : ''); b.setAttribute('aria-pressed', on); }); dist.hidden = !lado; };
+    ['Esquerda', 'Em cima', 'Direita'].forEach((t, i) => box.append(btn(t, '', () => { lado = i - 1; paint(); }))); paint();
+    sheet(title, [
+      h('p', { className: 'note' }, 'De que lado a cerca fica, olhando para a frente no sentido em que você anda?'), box, dist,
+      h('p', { className: 'note' }, 'O app desloca o traçado até a cerca e corrige a área. Meça a distância uma vez com trena ou passos.'),
+      h('div', { className: 'row' }, btn(ok, 'p', () => {
+        const v = parseFloat(d.value.replace(',', '.'));
+        if (lado && !(v > 0 && v <= 50)) return toast('Informe uma distância entre 0,1 e 50 m.');
+        cfg.lado = lado; if (lado) cfg.dcerca = v; kvSet('cfg', cfg); done(lado * (lado ? v : 0));
+      }))
+    ]);
+  }
   function recFix() {
     if (rec.how !== 'track' || rec.paused || fix.acc > cfg.maxAcc) return;
-    const l = rec.pts[rec.pts.length - 1], q = [fix.p[0], fix.p[1], Math.round(fix.acc * 10) / 10, fix.t];
+    const l = rec.pts[rec.pts.length - 1], q = [fix.p[0], fix.p[1], Math.round(fix.acc * 10) / 10, fix.t, rec.off || 0];
     if (l) { const d = Geo.dist(l, q), dt = (q[3] - l[3]) / 1000; if (d < cfg.minDist || d / Math.max(.5, dt) > 50) return; }
     rec.pts.push(q); saveRec();
   }
-  function startRec(how) { closeSheet(); if (!fix) return toast('Espere o GPS achar a posição.'); rec = { how, pts: [], paused: false, t0: Date.now() }; follow = true; saveRec(); setMode('rec'); if (how === 'track') { recFix(); livePanel(); } center(); }
+  function startRec(how, off) { closeSheet(); if (!fix) return toast('Espere o GPS achar a posição.'); rec = { how, pts: [], off: off || 0, paused: false, t0: Date.now() }; follow = true; saveRec(); setMode('rec'); if (how === 'track') { recFix(); livePanel(); } center(); }
   const dropRec = () => { rec = null; kvSet('rec', null); setMode(null); };
   function finishRec() {
     const n = rec.pts.length, gap = n > 1 ? Geo.dist(rec.pts[0], rec.pts[n - 1]) : 0;
     const make = type => {
-      const raw = rec.pts.map(p => [p[0], p[1], p[2]]);
-      let c = rec.how === 'track' ? Geo.simplify(raw, cfg.tol) : raw;
-      if (type === 'poly' && c.length > 3 && Geo.dist(c[0], c[c.length - 1]) < cfg.minDist) c = c.slice(0, -1);
+      const c = trace(type === 'poly'), us = [...new Set(rec.pts.map(p => p[4] || 0))];
+      const desvio = !hasOff() ? undefined : us.length > 1 ? 'lado ou distância da cerca variou no percurso' : offTxt(us[0]);
       if (type === 'poly' && c.length < 3) return toast('O caminho é praticamente uma reta: não forma área.');
-      form({ id: uid(), type, kind: KINDS[type][0], coords: c, created: Date.now(), how: rec.how }, type === 'poly' ? 'Novo piquete' : 'Nova cerca', it => { dropRec(); fit([it]); toast(it.name + ' salvo.'); });
+      form({ id: uid(), type, kind: KINDS[type][0], coords: c, desvio, created: Date.now(), how: rec.how }, type === 'poly' ? 'Novo piquete' : 'Nova cerca', it => { dropRec(); fit([it]); toast(it.name + ' salvo.'); });
     };
     sheet('Terminar medição', [
-      n > 2 && h('button', { className: 'opt', onclick: () => make('poly') }, h('b', null, 'Fechar como piquete'), h('span', null, `${ha(Geo.ringArea(rec.pts))}. ` + (rec.how === 'track' && gap > 15 ? `Atenção: você está a ${met(gap)} do início; esse trecho será fechado em linha reta.` : 'O último ponto será ligado ao primeiro.'))),
-      n > 1 && h('button', { className: 'opt', onclick: () => make('line') }, h('b', null, 'Salvar como cerca (linha aberta)'), h('span', null, met(Geo.length(rec.pts)))),
+      n > 2 && h('button', { className: 'opt', onclick: () => make('poly') }, h('b', null, 'Fechar como piquete'), h('span', null, `${ha(Geo.ringArea(trace(true)))}` + (hasOff() ? ` na cerca (${ha(Geo.ringArea(rec.pts))} pelo caminho que você fez). ` : '. ') + (rec.how === 'track' && gap > 15 ? `Atenção: você está a ${met(gap)} do início; esse trecho será fechado em linha reta.` : 'O último ponto será ligado ao primeiro.'))),
+      n > 1 && h('button', { className: 'opt', onclick: () => make('line') }, h('b', null, 'Salvar como cerca (linha aberta)'), h('span', null, met(Geo.length(trace(false))))),
+      n > 1 && rec.how === 'track' && h('button', { className: 'opt', onclick: () => sideSheet('Corrigir o percurso inteiro', rec.off || 0, 'Aplicar em todo o percurso', o => { rec.off = o; rec.rev = (rec.rev || 0) + 1; rec.pts.forEach(p => { p[4] = o; }); saveRec(); livePanel(); draw(); finishRec(); }) }, h('b', null, 'Corrigir lado ou distância da cerca'), h('span', null, 'Se errou o lado, troque aqui antes de salvar.')),
       n < 2 && h('p', { className: 'note' }, 'Ainda não há pontos suficientes para salvar.'),
       h('div', { className: 'row' }, btn('Voltar a medir', '', () => closeSheet()), btn('Descartar', 'd', () => { if (!n || confirm('Descartar esta medição?')) { closeSheet(); dropRec(); } }))
     ]);
@@ -518,7 +554,7 @@
     sheet(it.name, [
       it.type === 'poly' && h('p', { className: 'big' }, h('div', null, h('b', null, ha(A)), h('span', null, it.how === 'corners' && acc ? `área (± ${nf(Geo.areaSigma(it.coords, acc / Math.SQRT2) / 1e4, 2)} ha estimado)` : 'área')), h('div', null, h('b', null, met(Geo.length(it.coords, true))), h('span', null, 'perímetro'))),
       it.type === 'line' && h('p', { className: 'big' }, h('div', null, h('b', null, met(Geo.length(it.coords))), h('span', null, 'comprimento'))),
-      h('p', { className: 'note' }, [it.kind, acc && `precisão média do GPS ± ${nf(acc, 1)} m`, okN && `${okN} de ${n} OK`].filter(Boolean).join(', ')),
+      h('p', { className: 'note' }, [it.kind, acc && `precisão média do GPS ± ${nf(acc, 1)} m`, it.desvio && `corrigido: ${it.desvio}`, okN && `${okN} de ${n} OK`].filter(Boolean).join(', ')),
       it.desc && h('p', { style: 'white-space:pre-line;overflow-wrap:anywhere' }, it.desc),
       it.type === 'point' ? btn('Ir até o ponto', 'p', () => go(it, 0), { style: 'width:100%' }) : btn(okN && okN < n ? 'Continuar canto a canto' : 'Seguir canto a canto', 'p', () => go(it, 0, true), { style: 'width:100%' }),
       h('div', { className: 'row' }, btn('Ver no mapa', '', () => { closeSheet(); fit([it]); }), btn('Editar', '', () => form(it, 'Editar'))),
@@ -590,7 +626,7 @@
   function medirSheet() {
     sheet('Medir', [
       h('button', { className: 'opt', onclick: () => startRec('corners') }, h('b', null, 'Marcar os cantos'), h('span', null, 'Melhor para cerca reta: pare em cada canto e marque. Mais preciso.')),
-      h('button', { className: 'opt', onclick: () => startRec('track') }, h('b', null, 'Percorrer a cerca'), h('span', null, 'Para cerca com curvas: ande, a cavalo ou de moto, com a tela acesa.')),
+      h('button', { className: 'opt', onclick: () => sideSheet('Onde está a cerca?', cfg.lado * cfg.dcerca, 'Começar a percorrer', o => startRec('track', o)) }, h('b', null, 'Percorrer a cerca'), h('span', null, 'Para cerca com curvas: ande, a cavalo ou de moto, com a tela acesa.')),
       h('button', { className: 'opt', onclick: typed }, h('b', null, 'Digitar coordenadas'), h('span', null, 'Para lançar a planta do piquete e depois ir até cada canto.'))
     ]);
   }

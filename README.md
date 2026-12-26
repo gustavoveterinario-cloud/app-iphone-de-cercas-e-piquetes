@@ -27,8 +27,9 @@ Ao mudar um arquivo, troque `VERSAO` em `sw.js`. Os dados cadastrados são manti
 Os testes usam Playwright com Chromium e, em `geo.py`, `pyproj`. Rode na raiz:
 
     python3 testes/geo.py
+    node testes/desvio.js
     mkdir -p testes/saida
-    python3 testes/servidor.py & node testes/bussola.js && node testes/e2e.js $!
+    python3 testes/servidor.py & node testes/bussola.js && node testes/lado.js && node testes/e2e.js $!
 
 O `e2e.js` derruba o servidor no final, para testar sem internet. Ainda não há teste em iPhone real.
 

@@ -100,6 +100,39 @@
     return out;
   }
 
+  // Desloca o caminho até a cerca. offs[i] = metros à direita (+) ou à esquerda (-) do trecho que chega em pts[i]
+  function offset(pts, offs, closed) {
+    if (pts.length < 2 || !offs.some(o => o)) return pts.map(p => [p[0], p[1]]);
+    const l = refOf(pts), q = pts.map(l.xy), n = q.length, L = [];
+    for (let i = 0; i < (closed ? n : n - 1); i++) {
+      const a = q[i], b = q[(i + 1) % n], o = offs[i + 1 < n ? i + 1 : n - 1], dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy);
+      if (d < 1e-6) continue;
+      const ux = dx / d, uy = dy / d, nx = uy * o, ny = -ux * o;
+      L.push({ ux, uy, o, a: [a[0] + nx, a[1] + ny], b: [b[0] + nx, b[1] + ny] });
+    }
+    const join = (A, B) => {
+      const cr = A.ux * B.uy - A.uy * B.ux, dt = A.ux * B.ux + A.uy * B.uy;
+      const gap = Math.hypot(B.a[0] - A.b[0], B.a[1] - A.b[1]);
+      if (Math.abs(cr) < .03) return dt > 0 && A.o === B.o ? [[(A.b[0] + B.a[0]) / 2, (A.b[1] + B.a[1]) / 2]] : [A.b, B.a];
+      const t = ((B.a[0] - A.b[0]) * B.uy - (B.a[1] - A.b[1]) * B.ux) / cr;
+      if (Math.abs(t) > 4 * Math.max(Math.abs(A.o), Math.abs(B.o)) + gap) return [A.b, B.a];     // canto agudo demais: chanfra
+      return [[A.b[0] + A.ux * t, A.b[1] + A.uy * t]];
+    };
+    // Trechos curtos por dentro da curva se invertem ao deslocar: remove e refaz os encontros
+    let J;
+    for (let it = 0; it < 200; it++) {
+      const m = L.length; J = L.map((A, i) => i + 1 < m ? join(A, L[i + 1]) : closed ? join(A, L[0]) : [A.b]);
+      const bad = [];
+      for (let i = 0; i < m; i++) {
+        const s = i ? J[i - 1][J[i - 1].length - 1] : closed ? J[m - 1][J[m - 1].length - 1] : L[0].a, e = J[i][0];
+        const v = (e[0] - s[0]) * L[i].ux + (e[1] - s[1]) * L[i].uy; if (v < -1e-6) bad.push([v, i]);
+      }
+      if (!bad.length || m - 1 < (closed ? 3 : 1)) break;
+      bad.sort((a, b) => a[0] - b[0]); L.splice(bad[0][1], 1);
+    }
+    return (closed ? [] : [L[0].a]).concat(...J).map(l.ll);
+  }
+
   /* ---- UTM (séries de Krüger) ---- */
   const n = F / (2 - F), n2 = n * n, n3 = n2 * n, K0 = .9996, R = A / (1 + n) * (1 + n2 / 4 + n2 * n2 / 64);
   const al = [n / 2 - 2 * n2 / 3 + 5 * n3 / 16, 13 * n2 / 48 - 3 * n3 / 5, 61 * n3 / 240];
@@ -188,7 +221,7 @@
     return p[0].toFixed(6) + ', ' + p[1].toFixed(6);
   }
 
-  const Geo = { local, bbox, dist, bearing, length, ringArea, area, areaSigma, centroid, toSegment, inRing, simplify, densify, toUTM, fromUTM, parseLine, parseCoords, format };
+  const Geo = { local, bbox, dist, bearing, length, ringArea, area, areaSigma, centroid, toSegment, inRing, simplify, offset, densify, toUTM, fromUTM, parseLine, parseCoords, format };
   root.Geo = Geo;
   if (typeof module !== 'undefined') module.exports = Geo;
 })(typeof window !== 'undefined' ? window : globalThis);

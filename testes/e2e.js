@@ -11,7 +11,7 @@ await T('medir');await shot('03-medir');await B('Marcar os cantos');
 for(const [x,y] of [[0,0],[300,0],[300,400],[0,400]]){await pos(x,y);await B('Marcar canto aqui');await p.waitForTimeout(3500)}
 await shot('04-cantos');await B('Terminar');await B('Fechar como piquete');await p.waitForTimeout(100);await shot('05-form');await B('Salvar');await p.waitForTimeout(300);await shot('06-mapa');
 // percorrer vizinho 200x400 = 8 ha com ruído, recarrega no meio
-await pos(300,0);await T('medir');await B('Percorrer a cerca');
+await pos(300,0);await T('medir');await B('Percorrer a cerca');await B('Em cima');await B('Começar a percorrer');
 const walk=async(a,b,n)=>{for(let i=1;i<=n;i++)await pos(a[0]+(b[0]-a[0])*i/n+(Math.random()-.5)*2,a[1]+(b[1]-a[1])*i/n+(Math.random()-.5)*2)};
 await walk([300,0],[500,0],20);await pos(900,900,60);await walk([500,0],[500,400],30);
 await p.reload();await p.waitForTimeout(700);if(await p.getByRole('button',{name:'Só quero olhar'}).isVisible())await B('Só quero olhar');
