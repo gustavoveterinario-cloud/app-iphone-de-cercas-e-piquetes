@@ -22,7 +22,7 @@ svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 #tabs{display:grid;grid-template-columns:repeat(5,1fr)}
 #tabs button{border:0;background:none;min-height:64px;padding:8px 0 6px;display:grid;justify-items:center;gap:2px;font-size:13px;font-weight:600}
 #panel{padding:12px 14px}
-#panel .big{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;gap:8px}#panel .big b{font-size:24px;white-space:nowrap}
+#panel .big{display:grid;grid-auto-flow:column;justify-content:space-between;gap:8px}#panel .big b{font-size:24px;white-space:nowrap}
 .big{display:flex;flex-wrap:wrap;gap:4px 22px;margin:0 0 10px;font-variant-numeric:tabular-nums}
 .big div{min-width:84px}.big b{display:block;font-size:27px;line-height:1.1;font-weight:700}.big span{font-size:14px;color:var(--mute)}
 .row{display:flex;gap:10px;margin-top:10px}.row>*{flex:1}
@@ -53,3 +53,4 @@ h3{font-size:16px;margin:20px 0 4px}
 .arr{background:#d5f0df}
 progress{width:100%;height:14px;accent-color:var(--act)}
 @media (orientation:landscape) and (max-height:500px){#bottom{left:auto;width:min(420px,56%);border-left:1px solid var(--line)}#sheet{max-height:96%}}
+#panel .btn{min-height:50px}#panel .row{margin-top:8px}#panel .big span{font-size:13px}#panel .big div{min-width:0}

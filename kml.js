@@ -40,6 +40,8 @@
       if (extra.length) base.desc = [base.desc, extra.join('\n')].filter(Boolean).join('\n');
       if (meta.cg_tipo) base.kind = meta.cg_tipo;
       if (meta.cg_ok) try { base.ok = JSON.parse(meta.cg_ok); } catch (e) { /* ignora marcação corrompida */ }
+      if (parseFloat(meta.cg_largura_m) > 0) base.larg = parseFloat(meta.cg_largura_m);
+      if (meta.cg_rumo && isFinite(meta.cg_rumo)) base.rumo = +meta.cg_rumo;
       const geo = [];
       for (const g of all(pm, 'Point')) { const c = coords(txt(g, 'coordinates')); if (c.length) geo.push({ type: 'point', coords: [c[0]] }); }
       for (const g of all(pm, 'LineString')) { const c = coords(txt(g, 'coordinates')); if (c.length > 1) geo.push({ type: 'line', coords: c }); }
@@ -76,6 +78,8 @@
       const d = [['cg_tipo', it.kind || '']];
       if (it.type === 'poly') d.push(['cg_area_ha', (Geo.area(it.coords, it.holes) / 1e4).toFixed(4)]);
       if (it.type !== 'point') d.push(['cg_comprimento_m', Geo.length(it.coords, it.type === 'poly').toFixed(1)]);
+      if (it.larg) d.push(['cg_largura_m', it.larg]);
+      if (it.rumo != null) d.push(['cg_rumo', it.rumo]);
       if (it.ok && Object.keys(it.ok).length) d.push(['cg_ok', JSON.stringify(it.ok)]);
       const g = it.type === 'point' ? `<Point><coordinates>${c(it.coords)}</coordinates></Point>`
         : it.type === 'line' ? `<LineString><tessellate>1</tessellate><coordinates>${c(it.coords)}</coordinates></LineString>`

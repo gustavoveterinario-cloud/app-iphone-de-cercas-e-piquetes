@@ -23,7 +23,7 @@ await T('medir');await B('Digitar coordenadas');await p.getByLabel('Coordenadas'
 await pos(700,-3);await B('Seguir canto a canto');await B('Pular');await p.waitForTimeout(200);await pos(705,-3);await shot('12-nav');console.log('nav:',await p.locator('#panel').innerText());
 await pos(799,1);await p.waitForTimeout(100);console.log('chegou:',await p.locator('#panel').innerText());await shot('13-chegou');await B('Ponto OK');await p.waitForTimeout(200);console.log('prox:',await p.locator('#panel .t').innerText());await B('Sair');
 // repassar
-await T('vistoria');await B('Repassar tudo');await pos(0,0);await walk([0,0],[300,0],30);await p.waitForTimeout(200);await shot('14-repassar');console.log('vist:',await p.locator('#panel .big').innerText());await B('Marcar reparo aqui');await p.waitForTimeout(3500);await B('Salvar');await p.waitForTimeout(200);await B('Pausar e sair');
+await T('vistoria');await B('Repassar tudo');await pos(0,0);await walk([0,0],[300,0],30);await p.waitForTimeout(200);await shot('14-repassar');console.log('vist:',await p.locator('#panel .big').innerText());await B('Marcar reparo');await p.waitForTimeout(3500);await B('Salvar');await p.waitForTimeout(200);await B('Pausar e sair');
 await T('lista');await shot('15-lista');console.log(await p.locator('#sheetBody').innerText());await B('Fechar');
 const exp=async()=>{await T('arquivo');const [d]=await Promise.all([p.waitForEvent('download'),B('Exportar tudo em KMZ')]);const f='testes/saida/'+d.suggestedFilename();await d.saveAs(f);await B('Fechar');return f};
 await p.evaluate(()=>{Object.defineProperty(navigator,'canShare',{value:()=>false,configurable:true})});

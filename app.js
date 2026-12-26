@@ -39,13 +39,13 @@
   /* ================= Estado ================= */
   const KINDS = { poly: ['Piquete', 'Área / talhão', 'Reserva / APP', 'Outro'], line: ['Cerca', 'Estrada', 'Outro'], point: ['Canto', 'Reparo na cerca', 'Porteira', 'Bebedouro', 'Cocho', 'Outro'] };
   const TYPE = { poly: 'Piquetes e áreas', line: 'Cercas e linhas', point: 'Pontos' };
-  const cfg = { fmt: 'dec', maxAcc: 15, minDist: 3, tol: 1, avg: 10, arrive: 5, cover: 12, snap: 6, lado: 0, dcerca: 2 };
+  const cfg = { fmt: 'dec', maxAcc: 15, minDist: 3, tol: 1, avg: 10, arrive: 5, cover: 12, snap: 6, lado: 0, dcerca: 2, larg: 4 };
   let items = [];
   let fix = null;          // última posição: {p, acc, t, speed, course}
   let heading = null;      // rumo verdadeiro para onde o aparelho aponta
   let compassOn = false;
   let mode = null;         // null | 'rec' | 'nav' | 'vist'
-  let rec = null;          // {how:'track'|'corners', pts:[[lat,lon,acc,t,off]], off, paused}  off: metros até a cerca, + à direita
+  let rec = null;          // {how:'track'|'corners', pts:[[lat,lon,acc,t,off,canto]], gates:[{p,larg}], off, paused}  off: metros até a cerca, + à direita
   let nav = null;          // {id, i, route}
   let vist = null;         // {ids:[...], cover:{id:'0101'}, t0}
   const view = { lat: -15, lon: -54, s: 0.0002 };   // s = pixels por metro
@@ -183,6 +183,11 @@
   function path(pts, closed) { cx.beginPath(); pts.forEach((p, i) => { const q = proj.to(p); i ? cx.lineTo(q[0], q[1]) : cx.moveTo(q[0], q[1]); }); if (closed) cx.closePath(); }
   function label(t, x, y, bold) { cx.font = (bold ? '700 ' : '600 ') + '14px -apple-system,system-ui,sans-serif'; cx.textAlign = 'center'; cx.lineWidth = 4; cx.lineJoin = 'round'; cx.strokeStyle = '#fff'; cx.strokeText(t, x, y); cx.fillStyle = '#10201a'; cx.fillText(t, x, y); }
   function dot(p, r, c, b) { const q = proj.to(p); cx.beginPath(); cx.arc(q[0], q[1], r, 0, 7); cx.fillStyle = c; cx.fill(); cx.lineWidth = 2; cx.strokeStyle = b || '#fff'; cx.stroke(); return q; }
+  function gate(p, w, rumo) {
+    const q = proj.to(p), k = Math.max(9, w * view.s / 2), a = rumo * Math.PI / 180, x = Math.sin(a) * k, y = -Math.cos(a) * k;
+    for (const [lw, c] of [[11, '#10201a'], [7, '#ffd21f']]) { cx.beginPath(); cx.moveTo(q[0] - x, q[1] - y); cx.lineTo(q[0] + x, q[1] + y); cx.lineWidth = lw; cx.strokeStyle = c; cx.stroke(); }
+    return q;
+  }
   const onScreen = it => { const b = Geo.bbox(it.coords), a = proj.to([b.n, b.w]), c = proj.to([b.s, b.e]); return c[0] > -40 && a[0] < W + 40 && c[1] > -40 && a[1] < H + 40; };
 
   function draw() {
@@ -202,7 +207,8 @@
       const s = samples(it), c = vist.cover[id] || '';
       for (let i = 0; i < s.length; i++) { const q = proj.to(s[i]); if (q[0] < 0 || q[0] > W || q[1] < 0 || q[1] > H) continue; cx.beginPath(); cx.arc(q[0], q[1], 4, 0, 7); cx.fillStyle = c[i] === '1' ? '#0a58ca' : '#d9480f'; cx.fill(); }
     }
-    for (const it of vis) if (it.type === 'point') { const q = dot(it.coords[0], 7, it.kind === 'Reparo na cerca' ? (it.ok && it.ok[0] ? '#5a6660' : '#b3261e') : '#7048a8'); if (view.s > .05) label(it.name, q[0], q[1] - 12); }
+    for (const it of vis) if (it.kind === 'Porteira' && it.type === 'point' && it.larg && it.rumo != null) { const q = gate(it.coords[0], it.larg, it.rumo); if (view.s > .05) label(`${it.name} (${larg(it)})`, q[0], q[1] - 14); }
+    else if (it.type === 'point') { const q = dot(it.coords[0], 7, it.kind === 'Reparo na cerca' ? (it.ok && it.ok[0] ? '#5a6660' : '#b3261e') : '#7048a8'); if (view.s > .05) label(it.name, q[0], q[1] - 12); }
     for (const it of labels) { const q = proj.to(Geo.centroid(it.coords)); label(it.name, q[0], q[1] - 3, true); label(ha(Geo.area(it.coords, it.holes)), q[0], q[1] + 15); }
 
     if (rec) {
@@ -210,7 +216,8 @@
       if (rec.pts.length > 2) { path([rec.pts[rec.pts.length - 1], rec.pts[0]]); cx.setLineDash([8, 7]); cx.lineWidth = 2; cx.stroke(); cx.setLineDash([]); }
       if (hasOff() && rec.pts.length > 1) { path(trace(false)); cx.strokeStyle = '#0b5d3b'; cx.lineWidth = 3; cx.stroke(); }
       if (rec.how === 'corners') rec.pts.forEach((p, i) => { const q = dot(p, 7, '#d9480f'); label(String(i + 1), q[0], q[1] - 12); });
-      else if (rec.pts.length) dot(rec.pts[0], 7, '#d9480f');
+      else { if (rec.pts.length) dot(rec.pts[0], 7, '#d9480f'); let n = 0; rec.pts.forEach(p => { if (p[5]) { const q = dot(p, 7, '#d9480f'); label(String(++n), q[0], q[1] - 12); } }); }
+      for (const g of rec.gates || []) { const f = gateOn(g, trace(false), false); if (f.rumo == null) dot(f.p, 7, '#ffd21f', '#10201a'); else gate(f.p, g.larg, f.rumo); }
     }
     if (mode === 'nav') {
       const it = byId(nav.id), t = it.coords[nav.i];
@@ -297,9 +304,13 @@
     const kind = select(ks, it.kind), name = h('input', { value: it.name || nextName((it.kind || ks[0]).split(' ')[0]), autocomplete: 'off' }), desc = h('textarea', { value: it.desc || '' });
     let auto = name.value; desc.style.minHeight = '80px';
     kind.onchange = () => { if (isNew && name.value === auto) auto = name.value = nextName(kind.value.split(' ')[0]); };
+    const L = it.type === 'point' ? larguraField(it.larg) : null, showL = () => { if (L) L.el.hidden = kind.value !== 'Porteira'; }; showL(); kind.addEventListener('change', showL);
     let salvo = false;
     const save = async () => {
-      if (salvo) return; salvo = true;
+      if (salvo) return;
+      const gate = L && kind.value === 'Porteira', w = gate && L.get(); if (gate && !w) return toast('Informe uma largura entre 0,1 e 30 m.');
+      salvo = true;
+      if (gate) { it.larg = cfg.larg = w; if (it.rumo == null) { const f = nearFence(it.coords[0]); if (f) it.rumo = f.rumo; } } else { delete it.larg; delete it.rumo; }
       it.kind = kind.value; it.name = name.value.trim() || auto; it.desc = desc.value.trim();
       try { await saveItem(it); } catch (e) { salvo = false; return; }
       if (isNew) items.push(it);
@@ -307,7 +318,7 @@
     };
     sheet(title, [
       it.type === 'poly' && h('p', { className: 'big' }, h('div', null, h('b', null, ha(Geo.area(it.coords, it.holes))), h('span', null, 'área')), h('div', null, h('b', null, met(Geo.length(it.coords, true))), h('span', null, 'perímetro'))),
-      field('Tipo', kind), field('Nome', name), field('Observação', desc),
+      field('Tipo', kind), L && L.el, field('Nome', name), field('Observação', desc),
       h('div', { className: 'row' }, btn('Salvar', 'p', save))
     ]);
   }
@@ -320,11 +331,13 @@
     live = {}; const P = { replaceChildren: (...c) => $('panel').replaceChildren(...c.filter(Boolean)) };
     if (mode === 'rec') {
       P.replaceChildren(
-        h('div', { className: 'big' }, stat('area', 'área, se fechar aqui'), stat('len', 'percorrido'), stat('n', rec.how === 'corners' ? 'cantos' : 'pontos')),
+        h('div', { className: 'big' }, stat('area', 'área, se fechar'), stat('len', 'percorrido'), stat('n', 'cantos'), stat('g', 'porteiras')),
         live.warn = h('p', { className: 'alert', hidden: true }),
         rec.how === 'track' ? live.side = btn('', '', () => sideSheet('Daqui em diante', rec.off || 0, 'Aplicar daqui em diante', o => { rec.off = o; closeSheet(); saveRec(); livePanel(); }), { style: 'width:100%' }) : null,
         rec.how === 'corners' ? btn('Marcar canto aqui', 'p', () => average('Marcando canto ' + (rec.pts.length + 1), p => snap(p, q => { rec.pts.push([q[0], q[1], q[2], Date.now()]); saveRec(); livePanel(); draw(); })), { style: 'width:100%' }) : null,
+        rec.how === 'track' ? h('div', { className: 'row' }, btn('Canto', '', markCorner), btn('Porteira', '', markGate)) : null,
         h('div', { className: 'row' },
+          rec.how === 'corners' ? btn('Porteira', '', markGate) : null,
           rec.how === 'corners' ? btn('Desfazer', '', () => { rec.pts.pop(); saveRec(); livePanel(); draw(); })
             : live.pause = btn(rec.paused ? 'Continuar' : 'Pausar', '', () => { rec.paused = !rec.paused; live.pause.textContent = rec.paused ? 'Continuar' : 'Pausar'; saveRec(); livePanel(); }),
           btn('Terminar', rec.how === 'corners' ? '' : 'p', finishRec)));
@@ -338,7 +351,7 @@
       P.replaceChildren(
         h('div', { className: 'big' }, stat('done', 'repassado'), stat('left', 'falta'), stat('pc', 'do total')),
         h('p', { className: 'note' }, 'Laranja: falta passar. Azul: já passou.'),
-        btn('Marcar reparo aqui', 'p', () => newPoint('Reparo na cerca'), { style: 'width:100%' }),
+        h('div', { className: 'row' }, btn('Marcar reparo', 'p', () => newPoint('Reparo na cerca')), btn('Porteira', '', () => newPoint('Porteira'))),
         h('div', { className: 'row' }, btn('Pausar e sair', '', () => { kvSet('vist', vist); setMode(null); toast('Progresso guardado. Toque em Repassar para continuar.'); }), btn('Encerrar', 'd', endVist)));
     }
     livePanel();
@@ -346,7 +359,7 @@
   const put = (k, v) => { if (live[k]) live[k].textContent = v; };
   function livePanel() {
     if (mode === 'rec') {
-      const p = rec.pts; put('area', p.length > 2 ? ha(Geo.ringArea(trace(true))) : '–'); put('len', met(Geo.length(p))); const st = offTxt(rec.off || 0); put('side', st[0].toUpperCase() + st.slice(1) + ' (mudar)'); put('n', p.length);
+      const p = rec.pts; put('area', p.length > 2 ? ha(Geo.ringArea(trace(true))) : '–'); put('len', met(Geo.length(p))); const st = offTxt(rec.off || 0); put('side', st[0].toUpperCase() + st.slice(1) + ' (mudar)'); put('n', rec.how === 'corners' ? p.length : p.filter(q => q[5]).length); put('g', (rec.gates || []).length);
       const w = rec.paused ? 'Pausado' : fix && fix.acc > cfg.maxAcc ? `Precisão pior que ${cfg.maxAcc} m: nada está sendo gravado` : '';
       live.warn.hidden = !w; live.warn.textContent = w;
     } else if (mode === 'nav') navLive();
@@ -369,15 +382,60 @@
     const k = [rec.t0, p.length, closed, cfg.tol, rec.rev || 0].join(); if (traceC && traceC.k === k && traceC.r === rec) return traceC.v;
     let c = [];
     for (let a = 0; a < p.length;) {
-      let b = a + 1; while (b < p.length && (p[b][4] || 0) === (p[a][4] || 0)) b++;
+      let b = a + 1; while (b < p.length && !p[b - 1][5] && (p[b][4] || 0) === (p[a][4] || 0)) b++;
       const s = Geo.simplify(p.slice(Math.max(0, a - 1), b), cfg.tol); c.push(...(a ? s.slice(1) : s)); a = b;
     }
     // A sobra no fecho da volta tem direção aleatória e criaria um bico ao deslocar
-    if (closed) while (c.length > 3 && Geo.dist(c[0], c[c.length - 1]) < Math.max(cfg.minDist, 5)) c.pop();
+    if (closed) while (c.length > 3 && Geo.dist(c[0], c[c.length - 1]) < Math.max(cfg.minDist, 5)) c[c.length - 1][5] && !c[0][5] ? c.shift() : c.pop();
     const m = p.reduce((t, q) => t + q[2], 0) / (p.length || 1);
     const v = hasOff() ? Geo.offset(c, c.map(q => q[4] || 0), closed).map(q => [q[0], q[1], Math.round(m * 10) / 10]) : c.map(q => [q[0], q[1], q[2]]);
     traceC = { k, r: rec, v }; return v;
   }
+  // Porteira: guardo onde o operador estava e projeto na cerca, para acompanhar correções de lado
+  function onFence(p, pts, closed, max) {
+    let best = null;
+    for (let i = closed ? 0 : 1; i < pts.length; i++) {
+      const a = pts[(i + pts.length - 1) % pts.length], b = pts[i], s = Geo.toSegment(p, a, b);
+      if (s.d <= max && (!best || s.d < best.d)) best = { d: s.d, p: [a[0] + (b[0] - a[0]) * s.t, a[1] + (b[1] - a[1]) * s.t], rumo: Math.round(Geo.bearing(a, b) * 10) / 10 };
+    }
+    return best;
+  }
+  const gateOn = (g, pts, closed) => onFence(g.p, pts, closed, Math.max(15, Math.abs(rec.off || 0) + 10)) || { p: g.p };
+  function nearFence(p) {
+    let best = null;
+    for (const it of items) if (it.type !== 'point' && it.kind !== 'Estrada') { const f = onFence(p, it.coords, it.type === 'poly', 15); if (f && (!best || f.d < best.d)) best = f; }
+    return best;
+  }
+  function larguraField(v) {
+    const inp = h('input', { type: 'text', inputMode: 'decimal', value: String(v || cfg.larg).replace('.', ',') });
+    return { el: h('div', null, field('Largura aproximada da porteira (m)', inp), h('div', { className: 'row', role: 'group', 'aria-label': 'Larguras comuns' }, [3, 4, 5, 6].map(n => btn(n + ' m', '', () => { inp.value = n; })))), get: () => { const x = parseFloat(inp.value.replace(',', '.')); return x > 0 && x <= 30 ? x : null; } };
+  }
+  function goodFix() {
+    if (!fresh()) { toast('Sem sinal de GPS agora.'); return false; }
+    if (fix.acc > cfg.maxAcc) { toast(`Precisão pior que ${cfg.maxAcc} m. Espere melhorar e marque de novo.`); return false; }
+    return true;
+  }
+  function markCorner() {
+    if (rec.paused) return toast('A medição está pausada. Toque em Continuar primeiro.');
+    if (!goodFix()) return;
+    const P = rec.pts, l = P[P.length - 1], d = l ? Geo.dist(l, fix.p) : 1e9;
+    if (l && l[5] && d < cfg.minDist) return toast('Este canto já está marcado.');
+    if (d < cfg.minDist) P.pop();                       // troca o ponto vizinho pelo canto: trecho curtinho teria direção aleatória
+    P.push([fix.p[0], fix.p[1], Math.round(fix.acc * 10) / 10, fix.t, rec.off || 0, 1]);
+    rec.rev = (rec.rev || 0) + 1; saveRec(); beep(1); livePanel(); draw(); toast(`Canto ${P.filter(p => p[5]).length} marcado.`, 2500);
+  }
+  function markGate() {
+    if (!goodFix()) return;
+    const p = fix.p.slice(), L = larguraField();        // posição do toque, não de quando terminar de escolher
+    sheet('Porteira', [
+      h('p', { className: 'note' }, 'Toque quando estiver em frente ao meio da porteira. Ela será colocada em cima da cerca.'), L.el,
+      h('div', { className: 'row' }, btn('Marcar porteira', 'p', () => {
+        const w = L.get(); if (!w) return toast('Informe uma largura entre 0,1 e 30 m.');
+        cfg.larg = w; kvSet('cfg', cfg); (rec.gates = rec.gates || []).push({ p, larg: w }); closeSheet(); saveRec(); beep(1); livePanel(); draw(); toast(`Porteira de ${nf(w, w % 1 ? 1 : 0)} m marcada.`, 2500);
+      }))
+    ]);
+  }
+  const larg = it => it.larg ? nf(it.larg, it.larg % 1 ? 1 : 0) + ' m' : '';
   function sideSheet(title, cur, ok, done) {
     let lado = Math.sign(cur); const d = h('input', { type: 'text', inputMode: 'decimal', value: String(cur ? Math.abs(cur) : cfg.dcerca).replace('.', ',') });
     const box = h('div', { className: 'row', role: 'group', 'aria-label': 'Lado da cerca' }), dist = h('div', null, field('Distância média até a cerca (m)', d));
@@ -407,14 +465,18 @@
       const c = trace(type === 'poly'), us = [...new Set(rec.pts.map(p => p[4] || 0))];
       const desvio = !hasOff() ? undefined : us.length > 1 ? 'lado ou distância da cerca variou no percurso' : offTxt(us[0]);
       if (type === 'poly' && c.length < 3) return toast('O caminho é praticamente uma reta: não forma área.');
-      form({ id: uid(), type, kind: KINDS[type][0], coords: c, desvio, created: Date.now(), how: rec.how }, type === 'poly' ? 'Novo piquete' : 'Nova cerca', it => { dropRec(); fit([it]); toast(it.name + ' salvo.'); });
+      form({ id: uid(), type, kind: KINDS[type][0], coords: c, desvio, created: Date.now(), how: rec.how }, type === 'poly' ? 'Novo piquete' : 'Nova cerca', async it => {
+        const gs = (rec.gates || []).map(g => { const f = gateOn(g, it.coords, type === 'poly'); return { id: uid(), type: 'point', kind: 'Porteira', name: '', larg: g.larg, rumo: f.rumo, coords: [f.p], created: Date.now(), how: rec.how }; });
+        if (gs.length) { for (const g of gs) { g.name = nextName('Porteira'); items.push(g); } try { await tx('items', 'readwrite', s => { gs.forEach(g => s.put(g)); }); } catch (e) { return; } }
+        dropRec(); fit([it]); toast(it.name + ' salvo' + (gs.length ? ` com ${gs.length} porteira(s).` : '.'));
+      });
     };
     sheet('Terminar medição', [
       n > 2 && h('button', { className: 'opt', onclick: () => make('poly') }, h('b', null, 'Fechar como piquete'), h('span', null, `${ha(Geo.ringArea(trace(true)))}` + (hasOff() ? ` na cerca (${ha(Geo.ringArea(rec.pts))} pelo caminho que você fez). ` : '. ') + (rec.how === 'track' && gap > 15 ? `Atenção: você está a ${met(gap)} do início; esse trecho será fechado em linha reta.` : 'O último ponto será ligado ao primeiro.'))),
       n > 1 && h('button', { className: 'opt', onclick: () => make('line') }, h('b', null, 'Salvar como cerca (linha aberta)'), h('span', null, met(Geo.length(trace(false))))),
       n > 1 && rec.how === 'track' && h('button', { className: 'opt', onclick: () => sideSheet('Corrigir o percurso inteiro', rec.off || 0, 'Aplicar em todo o percurso', o => { rec.off = o; rec.rev = (rec.rev || 0) + 1; rec.pts.forEach(p => { p[4] = o; }); saveRec(); livePanel(); draw(); finishRec(); }) }, h('b', null, 'Corrigir lado ou distância da cerca'), h('span', null, 'Se errou o lado, troque aqui antes de salvar.')),
       n < 2 && h('p', { className: 'note' }, 'Ainda não há pontos suficientes para salvar.'),
-      h('div', { className: 'row' }, btn('Voltar a medir', '', () => closeSheet()), btn('Descartar', 'd', () => { if (!n || confirm('Descartar esta medição?')) { closeSheet(); dropRec(); } }))
+      h('div', { className: 'row' }, btn('Voltar a medir', '', () => closeSheet()), btn('Descartar', 'd', () => { if (!n || confirm((rec.gates || []).length ? 'Descartar esta medição e as porteiras marcadas nela?' : 'Descartar esta medição?')) { closeSheet(); dropRec(); } }))
     ]);
   }
 
@@ -531,7 +593,7 @@
 
   /* ================= Cadastro ================= */
   const byName = (a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true });
-  const sub = it => it.type === 'poly' ? `${ha(Geo.area(it.coords, it.holes))}, perímetro ${met(Geo.length(it.coords, true))}` : it.type === 'line' ? `${it.kind || 'Linha'}, ${met(Geo.length(it.coords))}` : `${it.kind || 'Ponto'}${fix ? ', a ' + met(Geo.dist(fix.p, it.coords[0])) : ''}${it.ok && it.ok[0] ? ', OK' : ''}`;
+  const sub = it => it.type === 'poly' ? `${ha(Geo.area(it.coords, it.holes))}, perímetro ${met(Geo.length(it.coords, true))}` : it.type === 'line' ? `${it.kind || 'Linha'}, ${met(Geo.length(it.coords))}` : `${it.kind || 'Ponto'}${it.larg ? ' de ' + larg(it) : ''}${fix ? ', a ' + met(Geo.dist(fix.p, it.coords[0])) : ''}${it.ok && it.ok[0] ? ', OK' : ''}`;
   function listSheet() {
     if (!items.length) return sheet('Cadastro', [h('p', { className: 'note' }, 'Nada cadastrado. Importe um KMZ, digite as coordenadas ou meça o primeiro piquete.'), h('div', { className: 'row' }, btn('Importar', '', pick), btn('Digitar', '', typed), btn('Medir', 'p', medirSheet))]);
     const pq = items.filter(i => i.type === 'poly' && i.kind === 'Piquete');
@@ -554,7 +616,7 @@
     sheet(it.name, [
       it.type === 'poly' && h('p', { className: 'big' }, h('div', null, h('b', null, ha(A)), h('span', null, it.how === 'corners' && acc ? `área (± ${nf(Geo.areaSigma(it.coords, acc / Math.SQRT2) / 1e4, 2)} ha estimado)` : 'área')), h('div', null, h('b', null, met(Geo.length(it.coords, true))), h('span', null, 'perímetro'))),
       it.type === 'line' && h('p', { className: 'big' }, h('div', null, h('b', null, met(Geo.length(it.coords))), h('span', null, 'comprimento'))),
-      h('p', { className: 'note' }, [it.kind, acc && `precisão média do GPS ± ${nf(acc, 1)} m`, it.desvio && `corrigido: ${it.desvio}`, okN && `${okN} de ${n} OK`].filter(Boolean).join(', ')),
+      h('p', { className: 'note' }, [it.kind + (it.larg ? ' de ' + larg(it) : ''), acc && `precisão média do GPS ± ${nf(acc, 1)} m`, it.desvio && `corrigido: ${it.desvio}`, okN && `${okN} de ${n} OK`].filter(Boolean).join(', ')),
       it.desc && h('p', { style: 'white-space:pre-line;overflow-wrap:anywhere' }, it.desc),
       it.type === 'point' ? btn('Ir até o ponto', 'p', () => go(it, 0), { style: 'width:100%' }) : btn(okN && okN < n ? 'Continuar canto a canto' : 'Seguir canto a canto', 'p', () => go(it, 0, true), { style: 'width:100%' }),
       h('div', { className: 'row' }, btn('Ver no mapa', '', () => { closeSheet(); fit([it]); }), btn('Editar', '', () => form(it, 'Editar'))),
