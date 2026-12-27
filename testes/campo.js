@@ -21,13 +21,17 @@ await B('Desfazer');await w(100);assert((await txt('#toast')).includes('Canto 6 
 await canto(53,208);await canto(0,208);
 await port(0,150);await B('Desfazer');await w(100);assert((await txt('#toast')).includes('porteira removida'));let r=await rec();assert.equal(r.gates.length,1);assert.equal(r.pts.length,8);
 await canto(0,108);await port(0,104);await B('Ver tudo');await w(100);await shot(3);
-await canto(2,101);assert((await txt('#sheetTitle')).includes('do canto 1'));await B('Dei a volta: terminar');await w(200);await shot(4);
+await canto(2,101);assert((await txt('#sheetTitle')).includes('do canto 1'));await B('Dei a volta: salvar');await w(200);await shot(4);
 const t=await txt('#sheetBody');assert(/5 e 6: estão/.test(t)&&/A volta fechou a 2/.test(t)&&/Precisão dos cantos/.test(t),t);
 await B('Juntar cantos repetidos');await w(200);r=await rec();assert.equal(r.pts.length,8);assert.deepEqual(r.gates.map(g=>g.k),[4,8]);
-await B('Fechar como piquete');await B('Salvar');await w(400);await shot(5);
+await B('Salvar como piquete');await B(/^Salvar$/);await w(400);await shot(5);
 const it=await p.evaluate(()=>new Promise(k=>{const r=indexedDB.open('cercas');r.onsuccess=()=>{const q=r.result.transaction('items').objectStore('items').getAll();q.onsuccess=()=>k(q.result)}}));
 const g=it.filter(i=>i.type==='point'),pq=it.find(i=>i.type==='poly');console.log('área',(G.area(pq.coords)/1e4).toFixed(2),'porteiras',g.map(i=>[i.larg,i.rumo,...L.xy(i.coords[0]).map(v=>+v.toFixed(1))]));
 assert.equal(g.length,2);for(const i of g){const v=i.rumo%180;assert(Math.min(v,180-v)<4,'porteira torta '+i.rumo);assert(Math.abs(L.xy(i.coords[0])[1]-104)<1)}
+// sem cantos repetidos, "Dei a volta" vai direto ao formulário, com Salvar visível sem rolar (tela de iPhone SE)
+await p.locator('[data-t=medir]').click();await B('Marcar os cantos');await canto(0,300);await canto(60,300);await canto(60,400);await canto(0,400);await canto(0,303);await B('Dei a volta: salvar');await w(200);
+assert.equal(await txt('#sheetTitle'),'Novo piquete');assert((await txt('#sheetBody')).includes('A volta fechou a'));const bx=await p.getByRole('button',{name:/^Salvar$/}).boundingBox();assert(bx.y>0&&bx.y+bx.height<=667,JSON.stringify(bx));await shot(7);
+const cx=bx.x+bx.width/2,cy=bx.y+bx.height/2;await p.touchscreen.tap(cx,cy);await w(400);assert((await txt('#toast')).includes('Piquete 2 salvo'));assert(!await rec());
 // teste de GPS
 await p.evaluate(()=>{const n=Date.now;let o=0;Date.now=()=>n()+o;window.pula=ms=>{o+=ms}});
 await p.locator('#gps').click();await w(200);await p.getByLabel('Modo avião').check();await B('Testar GPS por');await w(1500);await p.evaluate(()=>pula(29000));await w(500);const gs=await txt('#sheetBody');assert(/variando \d,\d m/.test(gs)&&gs.includes('Modo avião'),gs);await shot(6);await B('Fechar');

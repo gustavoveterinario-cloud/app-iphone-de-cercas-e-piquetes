@@ -15,7 +15,7 @@ await pos(2,3,60);await B('Canto',true);assert((await txt('#toast')).includes('P
 await p.reload();await p.waitForTimeout(500);const o=p.getByRole('button',{name:'Só quero olhar'});if(await o.isVisible())await o.click();
 await shot(2);const pn=await txt('#panel');console.log(pn.replace(/\n/g,' | '));assert(/3 \| cantos \| 1 \| porteiras/.test(pn.replace(/\n+/g,' | ')));
 // lado errado de propósito: ao corrigir, a porteira tem de acompanhar
-await B('Terminar');await B('Corrigir lado');await B('Direita');await B('Aplicar em todo');await B('Fechar como piquete');await B('Salvar');await p.waitForTimeout(500);await shot(3);
+await B('Terminar');await B('Corrigir lado');await B('Direita');await B('Aplicar em todo');await B('Salvar como piquete');await B(/^Salvar$/);await p.waitForTimeout(500);await shot(3);
 const it=await banco(),pq=it.find(i=>i.type==='poly'),g=it.find(i=>i.type==='point'),q=L.xy(g.coords[0]);
 console.log('área',(G.area(pq.coords)/1e4).toFixed(3),'cantos',pq.coords.length,'porteira',g.name,g.larg,g.rumo,q.map(v=>v.toFixed(2)));
 assert(Math.abs(G.area(pq.coords)/6e4-1)<.002);assert.equal(g.larg,5);assert(Math.abs(q[0]-150)<.2&&Math.abs(q[1])<.1&&Math.abs(g.rumo-90)<.5);
@@ -23,5 +23,5 @@ assert(Math.abs(G.area(pq.coords)/6e4-1)<.002);assert.equal(g.larg,5);assert(Mat
 await p.evaluate(()=>Object.defineProperty(navigator,'canShare',{value:()=>false}));await p.locator('[data-t=arquivo]').click();const [d]=await Promise.all([p.waitForEvent('download'),B('Exportar tudo em KMZ')]);
 const volta=await p.evaluate(a=>Kml.read(new Uint8Array(a)).items,[...fs.readFileSync(await d.path())]);const v=volta.find(i=>i.type==='point');assert.deepEqual([v.kind,v.larg,v.rumo],['Porteira',5,g.rumo]);await B('Fechar');
 // porteira avulsa pelo menu Ponto
-await p.locator('[data-t=lista]').click();await B('Porteira 1');await B('Editar');await p.getByLabel('Largura aproximada').fill('3,5');await shot(4);await B('Salvar');await p.waitForTimeout(200);assert.equal((await banco()).find(i=>i.type==='point').larg,3.5);
+await p.locator('[data-t=lista]').click();await B('Porteira 1');await B('Editar');await p.getByLabel('Largura aproximada').fill('3,5');await shot(4);await B(/^Salvar$/);await p.waitForTimeout(200);assert.equal((await banco()).find(i=>i.type==='point').larg,3.5);
 assert.deepEqual(errs,[]);console.log('porteira ok');await b.close()})().catch(e=>{console.error(e);process.exit(1)});

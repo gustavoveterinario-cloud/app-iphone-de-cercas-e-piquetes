@@ -9,21 +9,21 @@ await p.goto('http://127.0.0.1:8123/');await p.waitForTimeout(800);await shot('0
 await T('arquivo');const av=p.getByLabel('Tempo parado');await av.fill('3');await av.blur();await shot('02-arquivo');await B('Fechar');
 await T('medir');await shot('03-medir');await B('Marcar os cantos');
 for(const [x,y] of [[0,0],[300,0],[300,400],[0,400]]){await pos(x,y);await B('Marcar canto aqui');await p.waitForTimeout(3500)}
-await shot('04-cantos');await B('Terminar');await B('Fechar como piquete');await p.waitForTimeout(100);await shot('05-form');await B('Salvar');await p.waitForTimeout(300);await shot('06-mapa');
+await shot('04-cantos');await B('Terminar');await B('Salvar como piquete');await p.waitForTimeout(100);await shot('05-form');await B(/^Salvar$/);await p.waitForTimeout(300);await shot('06-mapa');
 // percorrer vizinho 200x400 = 8 ha com ruído, recarrega no meio
 await pos(300,0);await T('medir');await B('Percorrer a cerca');await B('Em cima');await B('Começar a percorrer');
 const walk=async(a,b,n)=>{for(let i=1;i<=n;i++)await pos(a[0]+(b[0]-a[0])*i/n+(Math.random()-.5)*2,a[1]+(b[1]-a[1])*i/n+(Math.random()-.5)*2)};
 await walk([300,0],[500,0],20);await pos(900,900,60);await walk([500,0],[500,400],30);
 await p.reload();await p.waitForTimeout(700);if(await p.getByRole('button',{name:'Só quero olhar'}).isVisible())await B('Só quero olhar');
 await shot('07-recuperado');await B('Continuar');await walk([500,400],[300,400],20);await walk([300,400],[300,8],30);
-await shot('08-percorrendo');await B('Terminar');await shot('09-terminar');await B('Fechar como piquete');await B('Salvar');await p.waitForTimeout(300);
+await shot('08-percorrendo');await B('Terminar');await shot('09-terminar');await B('Salvar como piquete');await B(/^Salvar$/);await p.waitForTimeout(300);
 // planta por UTM
 const pl=[[600,0],[800,0],[800,200],[600,200]].map(q=>G.format(at(...q),'utm')).join('\n');
-await T('medir');await B('Digitar coordenadas');await p.getByLabel('Coordenadas').fill(pl);await shot('10-digitar');await B('Criar');await p.getByLabel('Nome').fill('Planta <b>A</b> & B');await B('Salvar');await p.waitForTimeout(300);await shot('11-item');
+await T('medir');await B('Digitar coordenadas');await p.getByLabel('Coordenadas').fill(pl);await shot('10-digitar');await B('Criar');await p.getByLabel('Nome').fill('Planta <b>A</b> & B');await B(/^Salvar$/);await p.waitForTimeout(300);await shot('11-item');
 await pos(700,-3);await B('Seguir canto a canto');await B('Pular');await p.waitForTimeout(200);await pos(705,-3);await shot('12-nav');console.log('nav:',await p.locator('#panel').innerText());
 await pos(799,1);await p.waitForTimeout(100);console.log('chegou:',await p.locator('#panel').innerText());await shot('13-chegou');await B('Ponto OK');await p.waitForTimeout(200);console.log('prox:',await p.locator('#panel .t').innerText());await B('Sair');
 // repassar
-await T('vistoria');await B('Repassar tudo');await pos(0,0);await walk([0,0],[300,0],30);await p.waitForTimeout(200);await shot('14-repassar');console.log('vist:',await p.locator('#panel .big').innerText());await B('Marcar reparo');await p.waitForTimeout(3500);await B('Salvar');await p.waitForTimeout(200);await B('Pausar e sair');
+await T('vistoria');await B('Repassar tudo');await pos(0,0);await walk([0,0],[300,0],30);await p.waitForTimeout(200);await shot('14-repassar');console.log('vist:',await p.locator('#panel .big').innerText());await B('Marcar reparo');await p.waitForTimeout(3500);await B(/^Salvar$/);await p.waitForTimeout(200);await B('Pausar e sair');
 await T('lista');await shot('15-lista');console.log(await p.locator('#sheetBody').innerText());await B('Fechar');
 const exp=async()=>{await T('arquivo');const [d]=await Promise.all([p.waitForEvent('download'),B('Exportar tudo em KMZ')]);const f='testes/saida/'+d.suggestedFilename();await d.saveAs(f);await B('Fechar');return f};
 await p.evaluate(()=>{Object.defineProperty(navigator,'canShare',{value:()=>false,configurable:true})});

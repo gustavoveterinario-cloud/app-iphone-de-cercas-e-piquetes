@@ -5,7 +5,7 @@ await p.addInitScript(()=>{window.__s=[];Object.defineProperty(navigator,'canSha
  DeviceOrientationEvent.requestPermission=async()=>{window.__ua=navigator.userActivation.isActive;return 'granted'}});
 await p.goto('http://127.0.0.1:8123/');await p.waitForTimeout(500);const B=t=>p.getByRole('button',{name:t}).first().click();await B('Só quero olhar');
 console.log('declinação',await p.evaluate(()=>Libs.declinacao(-20.45,-54.6)));
-await p.locator('[data-t=ponto]').click();await B('Digitar coordenadas');await p.getByLabel('Coordenadas').fill('-20,45 -54,59 leste');await p.getByLabel('Criar como').selectOption('point');await B('Criar');await B('Salvar');await p.waitForTimeout(200);
+await p.locator('[data-t=ponto]').click();await B('Digitar coordenadas');await p.getByLabel('Coordenadas').fill('-20,45 -54,59 leste');await p.getByLabel('Criar como').selectOption('point');await B('Criar');await B(/^Salvar$/);await p.waitForTimeout(200);
 await B('Ir até o ponto');await p.waitForTimeout(200);
 // apontando para leste verdadeiro: magnético = 90 - decl
 await p.evaluate(()=>{const m=(90-Libs.declinacao(-20.45,-54.6))%360;for(const n of ['deviceorientation','deviceorientationabsolute']){const e=new Event(n);e.webkitCompassHeading=m;e.webkitCompassAccuracy=5;window.dispatchEvent(e)}});

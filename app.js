@@ -328,7 +328,7 @@
   const select = (opts, v) => h('select', null, opts.map(o => h('option', { value: Array.isArray(o) ? o[0] : o, selected: (Array.isArray(o) ? o[0] : o) === v }, Array.isArray(o) ? o[1] : o)));
   function nextName(base) { let n = 1; const s = new Set(items.map(i => i.name)); while (s.has(base + ' ' + n)) n++; return base + ' ' + n; }
 
-  function form(it, title, done) {
+  function form(it, title, done, info) {
     const isNew = !byId(it.id), ks = KINDS[it.type].slice(); if (it.kind && !ks.includes(it.kind)) ks.push(it.kind);
     const kind = select(ks, it.kind), name = h('input', { value: it.name || nextName((it.kind || ks[0]).split(' ')[0]), autocomplete: 'off' }), desc = h('textarea', { value: it.desc || '' });
     let auto = name.value; desc.style.minHeight = '80px';
@@ -347,8 +347,8 @@
     };
     sheet(title, [
       it.type === 'poly' && h('p', { className: 'big' }, h('div', null, h('b', null, ha(Geo.area(it.coords, it.holes))), h('span', null, 'área')), h('div', null, h('b', null, met(Geo.length(it.coords, true))), h('span', null, 'perímetro'))),
-      field('Tipo', kind), L && L.el, field('Nome', name), field('Observação', desc),
-      h('div', { className: 'row' }, btn('Salvar', 'p', save))
+      field('Nome', name), field('Tipo', kind), L && L.el, field('Observação', desc), info && h('p', { className: 'note' }, info),
+      h('div', { className: 'row fim' }, btn('Salvar', 'p', save))
     ]);
   }
 
@@ -369,7 +369,7 @@
           rec.how === 'corners' ? btn('Porteira', '', markGate) : null,
           rec.how === 'corners' ? btn('Desfazer', '', undo)
             : live.pause = btn(rec.paused ? 'Continuar' : 'Pausar', '', () => { rec.paused = !rec.paused; live.pause.textContent = rec.paused ? 'Continuar' : 'Pausar'; saveRec(); livePanel(); }),
-          btn('Terminar', rec.how === 'corners' ? '' : 'p', finishRec)));
+          btn('Terminar', rec.how === 'corners' ? '' : 'p', () => finishRec())));
     } else if (mode === 'nav') {
       P.replaceChildren(
         h('div', { className: 'nav' }, live.arrow = h('canvas', { width: 336, height: 336, 'aria-hidden': 'true' }), h('div', null, live.t = h('div', { className: 't' }), live.d = h('div', { className: 'd' }, '–'), live.s = h('div', { className: 'note', style: 'margin:4px 0 0' }))),
@@ -479,9 +479,9 @@
       let i = -1, d = cfg.snap;
       P.forEach((q, j) => { const e = Geo.dist(p, q); if (e <= d) { d = e; i = j; } });
       if (i < 0) return novo(p);
-      const opt = (t, s, f) => h('button', { className: 'opt', onclick: () => { closeSheet(); f(); } }, h('b', null, t), h('span', null, s));
+      const opt = (t, s, f, c) => h('button', { className: c || 'opt', onclick: () => { closeSheet(); f(); } }, h('b', null, t), h('span', null, s));
       sheet(`Você está a ${nf(d, 1)} m do canto ${i + 1}`, [
-        i === 0 && P.length > 2 && opt('Dei a volta: terminar', `A diferença de ${nf(d, 1)} m para o canto 1 mostra quanto o GPS variou nesta volta.`, () => { rec.fecho = d; saveRec(); finishRec(); }),
+        i === 0 && P.length > 2 && opt('Dei a volta: salvar o piquete', `A diferença de ${nf(d, 1)} m para o canto 1 mostra quanto o GPS variou nesta volta.`, () => { rec.fecho = d; saveRec(); finishRec(true); }, 'opt p'),
         opt(`É o canto ${i + 1}: refinar`, 'Junta esta leitura com a anterior, sem criar canto repetido.', () => { P[i] = peso(P[i], [...p, Date.now()]); up(`Canto ${i + 1} refinado.`); }),
         opt(`É outro: marcar canto ${P.length + 1}`, 'Por exemplo, os dois palanques de um corredor estreito.', () => novo(p))
       ]);
@@ -548,7 +548,7 @@
   }
   function startRec(how, off) { closeSheet(); if (!fix) return toast('Espere o GPS achar a posição.'); rec = { how, pts: [], off: off || 0, paused: false, t0: Date.now() }; follow = true; saveRec(); setMode('rec'); if (how === 'track') { recFix(); livePanel(); } center(); }
   const dropRec = () => { rec = null; kvSet('rec', null); setMode(null); };
-  function finishRec() {
+  function finishRec(direto) {
     const n = rec.pts.length, gap = n > 1 ? Geo.dist(rec.pts[0], rec.pts[n - 1]) : 0;
     const make = type => {
       const c = trace(type === 'poly'), us = [...new Set(rec.pts.map(p => p[4] || 0))];
@@ -558,16 +558,17 @@
         const gs = (rec.gates || []).map(g => { const f = gateOn(g, it.coords, type === 'poly'); return { id: uid(), type: 'point', kind: 'Porteira', name: '', larg: g.larg, rumo: f.rumo, coords: [f.p], created: Date.now(), how: rec.how }; });
         if (gs.length) { for (const g of gs) { g.name = nextName('Porteira'); items.push(g); } try { await tx('items', 'readwrite', s => { gs.forEach(g => s.put(g)); }); } catch (e) { return; } }
         dropRec(); fit([it]); toast(it.name + ' salvo' + (gs.length ? ` com ${gs.length} porteira(s).` : '.'));
-      });
+      }, q);
     };
     const A = rec.pts.map(p => p[2]).filter(a => a > 0), dup = repetidos(); let q = '';
     if (rec.how === 'corners' && n > 2 && A.length) {
       const m = A.reduce((a, b) => a + b, 0) / A.length, w = Math.max(...A);
       q = `Precisão dos cantos: média ± ${nf(m, 0)} m, pior ± ${nf(w, 0)} m (canto ${rec.pts.findIndex(p => p[2] === w) + 1}). Erro estimado da área: cerca de ± ${nf(Geo.areaSigma(rec.pts, m / Math.SQRT2) / 1e4, 2)} ha.` + (rec.fecho != null ? ` A volta fechou a ${nf(rec.fecho, 1)} m do início.` : '');
     }
+    if (direto && !dup) return make('poly');
     sheet('Terminar medição', [
       dup && h('button', { className: 'opt', onclick: () => juntar(dup) }, h('b', null, 'Juntar cantos repetidos'), h('span', null, dup.filter(u => u.length > 1).map(u => u.map(i => i + 1).join(' e ')).join('; ') + `: estão a menos de ${nf(cfg.snap, 0)} m um do outro.`)),
-      n > 2 && h('button', { className: 'opt', onclick: () => make('poly') }, h('b', null, 'Fechar como piquete'), h('span', null, `${ha(Geo.ringArea(trace(true)))}` + (hasOff() ? ` na cerca (${ha(Geo.ringArea(rec.pts))} pelo caminho que você fez). ` : '. ') + (rec.how === 'track' && gap > 15 ? `Atenção: você está a ${met(gap)} do início; esse trecho será fechado em linha reta.` : 'O último ponto será ligado ao primeiro.'))),
+      n > 2 && h('button', { className: 'opt p', onclick: () => make('poly') }, h('b', null, 'Salvar como piquete'), h('span', null, `${ha(Geo.ringArea(trace(true)))}` + (hasOff() ? ` na cerca (${ha(Geo.ringArea(rec.pts))} pelo caminho que você fez). ` : '. ') + (rec.how === 'track' && gap > 15 ? `Atenção: você está a ${met(gap)} do início; esse trecho será fechado em linha reta.` : 'O último canto se liga ao primeiro.'))),
       n > 1 && h('button', { className: 'opt', onclick: () => make('line') }, h('b', null, 'Salvar como cerca (linha aberta)'), h('span', null, met(Geo.length(trace(false))))),
       n > 1 && rec.how === 'track' && h('button', { className: 'opt', onclick: () => sideSheet('Corrigir o percurso inteiro', rec.off || 0, 'Aplicar em todo o percurso', o => { rec.off = o; rec.rev = (rec.rev || 0) + 1; rec.pts.forEach(p => { p[4] = o; }); saveRec(); livePanel(); draw(); finishRec(); }) }, h('b', null, 'Corrigir lado ou distância da cerca'), h('span', null, 'Se errou o lado, troque aqui antes de salvar.')),
       q && h('p', { className: 'note' }, q),

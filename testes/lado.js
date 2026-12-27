@@ -10,5 +10,5 @@ const V=[[2,2],[298,2],[298,198],[2,198],[2,6]];for(let i=1;i<V.length;i++)for(l
 await shot(2);const painel=await txt('#panel');console.log(painel.replace(/\n/g,' | '));assert(painel.includes('à esquerda'));
 await B('Terminar');console.log('lado errado:',(await txt('#sheetBody')).split('\n')[1]);await B('Corrigir lado');await B('Direita');await B('Aplicar em todo');
 const t=await txt('#sheetBody');console.log('corrigido:',t.split('\n')[1]);assert(/6,0\d ha na cerca \(5,80 ha/.test(t)||/5,99 ha na cerca/.test(t),t);await shot(3);
-await B('Fechar como piquete');await B('Salvar');await p.waitForTimeout(300);await p.locator('[data-t=lista]').click();await B('Piquete 1');const f=await txt('#sheetBody');assert(f.includes('cerca 2,0 m à direita'));await shot(4);
+await B('Salvar como piquete');await B(/^Salvar$/);await p.waitForTimeout(300);await p.locator('[data-t=lista]').click();await B('Piquete 1');const f=await txt('#sheetBody');assert(f.includes('cerca 2,0 m à direita'));await shot(4);
 assert.deepEqual(errs,[]);console.log('lado ok');await b.close()})().catch(e=>{console.error(e);process.exit(1)});

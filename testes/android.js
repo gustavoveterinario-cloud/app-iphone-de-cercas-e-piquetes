@@ -7,7 +7,7 @@ assert((await tela()).includes('Adicionar à tela inicial'));assert(!(await tela
 await p.evaluate(()=>{window.pediu=0;const e=new Event('beforeinstallprompt',{cancelable:true});e.prompt=()=>{pediu++};e.userChoice=Promise.resolve({outcome:'dismissed'});dispatchEvent(e)});
 await p.screenshot({path:'testes/saida/and-1.png'});await p.getByRole('button',{name:'Instalar',exact:true}).click();await p.waitForTimeout(100);assert.equal(await p.evaluate(()=>pediu),1);assert((await tela()).includes('Adicionar à tela inicial'));
 await B('Só quero olhar');await p.evaluate(()=>dispatchEvent(new Event('beforeinstallprompt',{cancelable:true})));assert(!await p.locator('#sheet').isVisible());
-await p.locator('[data-t=medir]').click();await B('Digitar coordenadas');await p.getByLabel('Coordenadas').fill('-22.19,-54.08\n-22.19,-54.079\n-22.191,-54.079');await B('Criar');await B('Salvar');await p.waitForTimeout(300);await B('Fechar');
+await p.locator('[data-t=medir]').click();await B('Digitar coordenadas');await p.getByLabel('Coordenadas').fill('-22.19,-54.08\n-22.19,-54.079\n-22.191,-54.079');await B('Criar');await B(/^Salvar$/);await p.waitForTimeout(300);await B('Fechar');
 await p.evaluate(()=>{Object.defineProperty(navigator,'canShare',{value:()=>true});Object.defineProperty(navigator,'share',{value:async()=>{throw new DOMException('x','NotAllowedError')}})});
 await p.locator('[data-t=arquivo]').click();await p.waitForTimeout(300);assert(!/iPhone|iCloud/.test(await tela()));
 const [d]=await Promise.all([p.waitForEvent('download'),B('Exportar tudo em KMZ')]);assert(/^Fazenda .*\.kmz$/.test(d.suggestedFilename()));await p.waitForTimeout(200);assert((await toast()).includes('Downloads'));
