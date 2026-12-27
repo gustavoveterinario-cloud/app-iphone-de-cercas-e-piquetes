@@ -133,6 +133,36 @@
     return (closed ? [] : [L[0].a]).concat(...J).map(l.ll);
   }
 
+  /* Trecho de ida e volta pendurado no contorno (quem começou a gravar longe da cerca).
+     Procura dois pontos vizinhos do anel que isolem um pedaço comprido e estreito. Devolve null ou { coords, corte (m) }. */
+  function rabo(ring) {
+    const W = 12, per = length(ring, true); if (ring.length < 4 || per < 120) return null;
+    const step = Math.max(2, per / 700), P = [], n = ring.length;
+    for (let i = 0; i < n; i++) {
+      const a = ring[i], b = ring[(i + 1) % n], k = Math.max(1, Math.ceil(dist(a, b) / step)); P.push([a[0], a[1], i]);
+      for (let j = 1; j < k; j++) P.push([a[0] + (b[0] - a[0]) * j / k, a[1] + (b[1] - a[1]) * j / k, -1]);
+    }
+    const m = P.length, l = refOf(ring), q = P.map(l.xy), S = [0], C = [0];       // comprimento e área acumulados
+    for (let i = 1; i <= m; i++) { const a = q[i - 1], b = q[i % m]; S.push(S[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1])); C.push(C[i - 1] + (a[0] * b[1] - b[0] * a[1]) / 2); }
+    const T = S[m], AT = C[m], ok = []; let best = 0;
+    for (let i = 0; i < m; i++) for (let j = i + 1; j < m; j++) {
+      const d = Math.hypot(q[i][0] - q[j][0], q[i][1] - q[j][1]); if (d > W) continue;
+      const li = S[j] - S[i], fora = li > T / 2, L1 = fora ? T - li : li; if (L1 < 40) continue;      // fora: o rabo passa pelo início do anel
+      const Ai = C[j] - C[i] + (q[j][0] * q[i][1] - q[i][0] * q[j][1]) / 2, a1 = Math.abs(fora ? AT - Ai : Ai), a2 = Math.abs(fora ? Ai : AT - Ai);
+      const w1 = a1 / (L1 / 2), w2 = a2 / ((T - L1 + d) / 2);
+      if (w1 > 8 || w2 < 20 || w2 < 3 * w1 || a2 < .6 * Math.abs(AT)) continue;
+      ok.push([L1, d, i, j, fora]); if (L1 > best) best = L1;
+    }
+    if (!ok.length) return null;
+    const e = ok.filter(o => o[0] >= best - 30).sort((a, b) => a[1] - b[1] || b[0] - a[0])[0], [L1, d0, i, j, fora] = e, out = [];
+    // Depois do rabo o contorno se abre de repente; na ponta de um piquete em cunha, abre aos poucos
+    const anda = (k, s) => { let t = 0; while (t < 30) { const v = (k + s + m) % m; t += Math.hypot(q[v][0] - q[k][0], q[v][1] - q[k][1]) || 1e-3; k = v; } return q[k]; };
+    const u = anda(i, fora ? 1 : -1), v = anda(j, fora ? -1 : 1); if (Math.hypot(u[0] - v[0], u[1] - v[1]) - d0 < 23) return null;
+    for (let k = fora ? i : j; ; k = (k + 1) % m) { if (P[k][2] >= 0 || k === i || k === j) out.push(P[k][2] >= 0 ? ring[P[k][2]].slice() : [P[k][0], P[k][1]].concat(ring[0].length > 2 ? [ring[0][2]] : [])); if (k === (fora ? j : i)) break; }
+    return { coords: out, corte: L1 };
+  }
+  const horario = r => { const l = refOf(r), q = r.map(l.xy); let s = 0; for (let i = 0, j = q.length - 1; i < q.length; j = i++) s += q[j][0] * q[i][1] - q[i][0] * q[j][1]; return s < 0; };
+
   /* ---- UTM (séries de Krüger) ---- */
   const n = F / (2 - F), n2 = n * n, n3 = n2 * n, K0 = .9996, R = A / (1 + n) * (1 + n2 / 4 + n2 * n2 / 64);
   const al = [n / 2 - 2 * n2 / 3 + 5 * n3 / 16, 13 * n2 / 48 - 3 * n3 / 5, 61 * n3 / 240];
@@ -221,7 +251,7 @@
     return p[0].toFixed(6) + ', ' + p[1].toFixed(6);
   }
 
-  const Geo = { local, bbox, dist, bearing, length, ringArea, area, areaSigma, centroid, toSegment, inRing, simplify, offset, densify, toUTM, fromUTM, parseLine, parseCoords, format };
+  const Geo = { local, bbox, dist, bearing, length, ringArea, area, areaSigma, centroid, toSegment, inRing, simplify, offset, rabo, horario, densify, toUTM, fromUTM, parseLine, parseCoords, format };
   root.Geo = Geo;
   if (typeof module !== 'undefined') module.exports = Geo;
 })(typeof window !== 'undefined' ? window : globalThis);
