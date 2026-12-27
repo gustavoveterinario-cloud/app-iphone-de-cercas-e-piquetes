@@ -43,7 +43,7 @@
   /* ================= Estado ================= */
   const KINDS = { poly: ['Piquete', 'Área / talhão', 'Reserva / APP', 'Outro'], line: ['Cerca', 'Estrada', 'Outro'], point: ['Canto', 'Reparo na cerca', 'Porteira', 'Bebedouro', 'Cocho', 'Outro'] };
   const TYPE = { poly: 'Piquetes e áreas', line: 'Cercas e linhas', point: 'Pontos' };
-  const cfg = { fmt: 'dec', maxAcc: 15, minDist: 3, tol: 1, avg: 10, arrive: 5, cover: 12, snap: 6, lado: 0, dcerca: 2, larg: 4 };
+  const cfg = { fmt: 'dec', maxAcc: 17, minDist: 3, tol: 1, avg: 10, arrive: 5, cover: 12, snap: 6, lado: 0, dcerca: 2, larg: 4 };
   let items = [];
   let fix = null;          // última posição: {p, acc, t, speed, course}
   let heading = null;      // rumo verdadeiro para onde o aparelho aponta
@@ -929,7 +929,10 @@
   (async function () {
     addEventListener('resize', resize); new ResizeObserver(draw).observe($('bottom'));
     db = await openDb();
-    Object.assign(cfg, await kvGet('cfg') || {});
+    const salvo = await kvGet('cfg');
+    Object.assign(cfg, salvo || {});
+    // Uma vez só: aparelhos com limite antigo passam ao padrão novo; depois vale o que o usuário escolher
+    if (!salvo || !(salvo.v >= 2)) { cfg.maxAcc = Math.max(17, cfg.maxAcc); cfg.v = 2; kvSet('cfg', cfg); }
     items = await tx('items', 'readonly', s => s.getAll()) || [];
     vist = await kvGet('vist') || null; rec = await kvGet('rec') || null;
     resize(); sideBtn();
