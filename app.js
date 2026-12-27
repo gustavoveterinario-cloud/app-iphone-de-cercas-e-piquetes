@@ -97,6 +97,7 @@
     fix = { p: [c.latitude, c.longitude], acc: c.accuracy, t: Date.now(), speed: c.speed, course: c.heading };
     if (first) { first = false; if (!items.length || distToData() < 30000) { view.lat = fix.p[0]; view.lon = fix.p[1]; if (view.s < .05) view.s = .5; } else follow = false; }
     else if (follow) { view.lat = fix.p[0]; view.lon = fix.p[1]; }
+    if (mode === 'rec' || mode === 'vist') signal();
     if (mode === 'rec') recFix();
     if (mode === 'vist') vistFix(prev);
     listeners.forEach(f => f(fix));
@@ -146,24 +147,34 @@
   const rumo = () => fix && fresh() && fix.speed > 1.1 && fix.course != null && !isNaN(fix.course) ? fix.course : heading;
 
   /* Média de várias leituras paradas para um canto/ponto */
+  function mean(got) {
+    let w = 0, a = 0, b = 0, e = 0;
+    for (const f of got) { const k = 1 / (f.acc * f.acc || 1); w += k; a += f.p[0] * k; b += f.p[1] * k; e += f.acc; }
+    return [a / w, b / w, Math.round(e / got.length * 10) / 10];
+  }
+  // Quanto as leituras paradas variam entre si (raio médio quadrático)
+  const spread = got => { const m = mean(got); return Math.sqrt(got.reduce((t, f) => t + Math.pow(Geo.dist(m, f.p), 2), 0) / got.length); };
   function average(title, done) {
     if (!fresh()) return toast('Sem sinal de GPS agora. Vá para céu aberto e espere.');
-    const got = [], t0 = Date.now();
-    const bar = h('progress', { max: cfg.avg, value: 0 }), info = h('p', { className: 'note' }, 'Fique parado sobre o ponto.');
+    const all = [], t0 = Date.now(), good = () => all.filter(f => f.acc <= cfg.maxAcc);
+    const bar = h('progress', { max: cfg.avg, value: 0 }), info = h('p', { className: 'note' }), weak = h('div', { hidden: true });
+    const anyway = btn('', 'p', () => finish(all), { style: 'width:100%' });
+    weak.append(h('p', { className: 'alert' }, `Sinal mais fraco que o seu limite de ${cfg.maxAcc} m. Continuo tentando: assim que melhorar, marco sozinho.`),
+      h('p', { className: 'note' }, 'Ajuda: segurar o celular na palma, tela para o céu, longe do corpo, de parede e de árvore.'), anyway);
+    const show = () => { const m = Math.round(all.reduce((t, f) => t + f.acc, 0) / all.length); info.textContent = `Fique parado sobre o ponto. ${all.length} leitura(s), precisão ± ${Math.round(all[all.length - 1].acc)} m` + (all.length > 2 ? `, variando ${nf(spread(all), 1)} m entre si.` : '.'); anyway.textContent = `Marcar assim mesmo (± ${m} m)`; };
     let fin = false;
-    const l = f => { if (f.acc <= cfg.maxAcc) got.push(f); info.textContent = `${got.length} leituras, precisão ± ${Math.round(f.acc)} m`; };
+    const l = f => { all.push(f); if (all.length > 90) all.shift(); show(); if (!weak.hidden && good().length >= 3) finish(good()); };
     const stop = () => { fin = true; listeners.delete(l); clearInterval(iv); };
-    listeners.add(l); l(fix);
+    const finish = got => { if (fin) return; stop(); beep(1); closeSheet(); done(mean(got)); };
     const iv = setInterval(() => {
       const s = (Date.now() - t0) / 1000; bar.value = s;
-      if (s < cfg.avg || fin) return;
-      stop();
-      if (!got.length) { closeSheet(true); return toast(`Precisão pior que ${cfg.maxAcc} m. O ponto não foi marcado; tente de novo em céu aberto.`, 7000); }
-      let w = 0, a = 0, b = 0, e = 0;
-      for (const f of got) { const k = 1 / (f.acc * f.acc || 1); w += k; a += f.p[0] * k; b += f.p[1] * k; e += f.acc; }
-      beep(1); closeSheet(true); done([a / w, b / w, Math.round(e / got.length * 10) / 10]);
+      if (s < cfg.avg || fin || !weak.hidden) return;
+      const g = good();
+      if (g.length >= 3 || g.length && g.length * 2 >= all.length) return finish(g);
+      weak.hidden = false; beep(2, 440);
     }, 200);
-    sheet(title, [info, bar, h('div', { className: 'row' }, btn('Cancelar', '', () => closeSheet()))], stop);
+    sheet(title, [info, bar, weak, h('div', { className: 'row' }, btn('Cancelar', '', () => closeSheet()))], stop);
+    listeners.add(l); l(fix);
   }
   // Oferece reaproveitar um canto já cadastrado, para piquetes vizinhos compartilharem a mesma divisa
   function snap(p, done, skipId) {
@@ -186,10 +197,21 @@
   function setProj() { const l = Geo.local(view.lat, view.lon), my = midY(); proj = { to: p => { const q = l.xy(p); return [W / 2 + q[0] * view.s, my - q[1] * view.s]; }, from: (x, y) => l.ll([(x - W / 2) / view.s, (my - y) / view.s]) }; }
   function path(pts, closed) { cx.beginPath(); pts.forEach((p, i) => { const q = proj.to(p); i ? cx.lineTo(q[0], q[1]) : cx.moveTo(q[0], q[1]); }); if (closed) cx.closePath(); }
   function label(t, x, y, bold) { cx.font = (bold ? '700 ' : '600 ') + '14px -apple-system,system-ui,sans-serif'; cx.textAlign = 'center'; cx.lineWidth = 4; cx.lineJoin = 'round'; cx.strokeStyle = '#fff'; cx.strokeText(t, x, y); cx.fillStyle = '#10201a'; cx.fillText(t, x, y); }
+  // Numera pontos procurando um lado livre; list = [{q:[x,y], t}]
+  function tags(list) {
+    cx.font = '600 14px -apple-system,system-ui,sans-serif';
+    const used = list.map(o => [o.q[0] - 8, o.q[1] - 8, o.q[0] + 8, o.q[1] + 8]);
+    for (const o of list) {
+      const w = cx.measureText(o.t).width / 2 + 2, c = [[0, -12], [13 + w, 5], [-13 - w, 5], [0, 23], [13 + w, -11], [-13 - w, -11], [13 + w, 20], [-13 - w, 20], [30 + w, 5], [-30 - w, 5]];
+      const box = d => [o.q[0] + d[0] - w, o.q[1] + d[1] - 12, o.q[0] + d[0] + w, o.q[1] + d[1] + 2];
+      const d = c.find(k => { const b = box(k); return !used.some(u => b[0] < u[2] && b[2] > u[0] && b[1] < u[3] && b[3] > u[1]); }) || c[0];
+      used.push(box(d)); label(o.t, o.q[0] + d[0], o.q[1] + d[1]);
+    }
+  }
   function dot(p, r, c, b) { const q = proj.to(p); cx.beginPath(); cx.arc(q[0], q[1], r, 0, 7); cx.fillStyle = c; cx.fill(); cx.lineWidth = 2; cx.strokeStyle = b || '#fff'; cx.stroke(); return q; }
-  function gate(p, w, rumo) {
+  function gate(p, w, rumo, larga) {
     const q = proj.to(p), k = Math.max(9, w * view.s / 2), a = rumo * Math.PI / 180, x = Math.sin(a) * k, y = -Math.cos(a) * k;
-    for (const [lw, c] of [[11, '#10201a'], [7, '#ffd21f']]) { cx.beginPath(); cx.moveTo(q[0] - x, q[1] - y); cx.lineTo(q[0] + x, q[1] + y); cx.lineWidth = lw; cx.strokeStyle = c; cx.stroke(); }
+    for (const [lw, c] of larga ? [[22, '#10201a'], [18, '#ffd21f']] : [[11, '#10201a'], [7, '#ffd21f']]) { cx.beginPath(); cx.moveTo(q[0] - x, q[1] - y); cx.lineTo(q[0] + x, q[1] + y); cx.lineWidth = lw; cx.strokeStyle = c; cx.stroke(); }
     return q;
   }
   const onScreen = it => { const b = Geo.bbox(it.coords), a = proj.to([b.n, b.w]), c = proj.to([b.s, b.e]); return c[0] > -40 && a[0] < W + 40 && c[1] > -40 && a[1] < H + 40; };
@@ -211,21 +233,24 @@
       const s = samples(it), c = vist.cover[id] || '';
       for (let i = 0; i < s.length; i++) { const q = proj.to(s[i]); if (q[0] < 0 || q[0] > W || q[1] < 0 || q[1] > H) continue; cx.beginPath(); cx.arc(q[0], q[1], 4, 0, 7); cx.fillStyle = c[i] === '1' ? '#0a58ca' : '#d9480f'; cx.fill(); }
     }
-    for (const it of vis) if (it.kind === 'Porteira' && it.type === 'point' && it.larg && it.rumo != null) { const q = gate(it.coords[0], it.larg, it.rumo); if (view.s > .05) label(`${it.name} (${larg(it)})`, q[0], q[1] - 14); }
-    else if (it.type === 'point') { const q = dot(it.coords[0], 7, it.kind === 'Reparo na cerca' ? (it.ok && it.ok[0] ? '#5a6660' : '#b3261e') : '#7048a8'); if (view.s > .05) label(it.name, q[0], q[1] - 12); }
+    const used = []; cx.font = '700 14px -apple-system,system-ui,sans-serif';
+    for (const it of labels) { const q = proj.to(Geo.centroid(it.coords)), w = Math.max(cx.measureText(it.name).width, 60) / 2; used.push([q[0] - w, q[1] - 16, q[0] + w, q[1] + 18]); }
+    const livre = (t, x, y) => { cx.font = '600 14px -apple-system,system-ui,sans-serif'; const w = cx.measureText(t).width / 2, b = [x - w, y - 12, x + w, y + 3]; if (used.some(u => b[0] < u[2] && b[2] > u[0] && b[1] < u[3] && b[3] > u[1])) return false; used.push(b); label(t, x, y); return true; };
+    for (const it of vis) if (it.kind === 'Porteira' && it.type === 'point' && it.larg && it.rumo != null) { const q = gate(it.coords[0], it.larg, it.rumo); if (view.s > .05) { const t = `${it.name} (${larg(it)})`; livre(t, q[0], q[1] - 14) || livre(t, q[0], q[1] + 26); } }
+    else if (it.type === 'point') { const q = dot(it.coords[0], 7, it.kind === 'Reparo na cerca' ? (it.ok && it.ok[0] ? '#5a6660' : '#b3261e') : '#7048a8'); if (view.s > .05) livre(it.name, q[0], q[1] - 12) || livre(it.name, q[0], q[1] + 23); }
     for (const it of labels) { const q = proj.to(Geo.centroid(it.coords)); label(it.name, q[0], q[1] - 3, true); label(ha(Geo.area(it.coords, it.holes)), q[0], q[1] + 15); }
 
     if (rec) {
       path(rec.pts); cx.strokeStyle = '#d9480f'; cx.lineWidth = 4; cx.stroke();
       if (rec.pts.length > 2) { path([rec.pts[rec.pts.length - 1], rec.pts[0]]); cx.setLineDash([8, 7]); cx.lineWidth = 2; cx.stroke(); cx.setLineDash([]); }
       if (hasOff() && rec.pts.length > 1) { path(trace(false)); cx.strokeStyle = '#0b5d3b'; cx.lineWidth = 3; cx.stroke(); }
-      if (rec.how === 'corners') rec.pts.forEach((p, i) => { const q = dot(p, 7, '#d9480f'); label(String(i + 1), q[0], q[1] - 12); });
-      else { if (rec.pts.length) dot(rec.pts[0], 7, '#d9480f'); let n = 0; rec.pts.forEach(p => { if (p[5]) { const q = dot(p, 7, '#d9480f'); label(String(++n), q[0], q[1] - 12); } }); }
-      for (const g of rec.gates || []) { const f = gateOn(g, trace(false), false); if (f.rumo == null) dot(f.p, 7, '#ffd21f', '#10201a'); else gate(f.p, g.larg, f.rumo); }
+      for (const g of rec.gates || []) { const f = gateOn(g, trace(false), false, true); if (f.rumo == null) dot(f.p, 7, '#ffd21f', '#10201a'); else gate(f.p, g.larg, f.rumo, true); }
+      if (rec.how === 'track' && rec.pts.length) dot(rec.pts[0], 7, '#d9480f');
+      tags((rec.how === 'corners' ? rec.pts : rec.pts.filter(p => p[5])).map((p, i) => ({ q: dot(p, 6, '#d9480f'), t: String(i + 1) })));
     }
     if (mode === 'nav') {
       const it = byId(nav.id), t = it.coords[nav.i];
-      if (nav.route) it.coords.forEach((p, i) => { const q = dot(p, 8, it.ok && it.ok[i] ? '#0b5d3b' : '#fff', '#0b5d3b'); if (view.s > .04) label(String(i + 1), q[0], q[1] - 13); });
+      if (nav.route) { const ts = it.coords.map((p, i) => ({ q: dot(p, 8, it.ok && it.ok[i] ? '#0b5d3b' : '#fff', '#0b5d3b'), t: String(i + 1) })); if (view.s > .04) tags(ts); }
       if (fix) { path([fix.p, t]); cx.setLineDash([10, 8]); cx.lineWidth = 3; cx.strokeStyle = '#0a58ca'; cx.stroke(); cx.setLineDash([]); }
       const q = proj.to(t); cx.beginPath(); cx.arc(q[0], q[1], Math.max(14, cfg.arrive * view.s), 0, 7); cx.lineWidth = 3; cx.strokeStyle = '#d9480f'; cx.stroke();
     }
@@ -335,14 +360,14 @@
     live = {}; const P = { replaceChildren: (...c) => $('panel').replaceChildren(...c.filter(Boolean)) };
     if (mode === 'rec') {
       P.replaceChildren(
-        h('div', { className: 'big' }, stat('area', 'área, se fechar'), stat('len', 'percorrido'), stat('n', 'cantos'), stat('g', 'porteiras')),
+        h('div', { className: 'big' }, stat('area', 'área, se fechar'), stat('len', rec.how === 'corners' ? 'perímetro' : 'percorrido'), stat('n', 'cantos'), stat('g', 'porteiras')),
         live.warn = h('p', { className: 'alert', hidden: true }),
         rec.how === 'track' ? live.side = btn('', '', () => sideSheet('Daqui em diante', rec.off || 0, 'Aplicar daqui em diante', o => { rec.off = o; closeSheet(); saveRec(); livePanel(); }), { style: 'width:100%' }) : null,
-        rec.how === 'corners' ? btn('Marcar canto aqui', 'p', () => average('Marcando canto ' + (rec.pts.length + 1), p => snap(p, q => { rec.pts.push([q[0], q[1], q[2], Date.now()]); saveRec(); livePanel(); draw(); })), { style: 'width:100%' }) : null,
+        rec.how === 'corners' ? btn('Marcar canto aqui', 'p', addCorner, { style: 'width:100%' }) : null,
         rec.how === 'track' ? h('div', { className: 'row' }, btn('Canto', '', markCorner), btn('Porteira', '', markGate)) : null,
         h('div', { className: 'row' },
           rec.how === 'corners' ? btn('Porteira', '', markGate) : null,
-          rec.how === 'corners' ? btn('Desfazer', '', () => { rec.pts.pop(); saveRec(); livePanel(); draw(); })
+          rec.how === 'corners' ? btn('Desfazer', '', undo)
             : live.pause = btn(rec.paused ? 'Continuar' : 'Pausar', '', () => { rec.paused = !rec.paused; live.pause.textContent = rec.paused ? 'Continuar' : 'Pausar'; saveRec(); livePanel(); }),
           btn('Terminar', rec.how === 'corners' ? '' : 'p', finishRec)));
     } else if (mode === 'nav') {
@@ -363,8 +388,8 @@
   const put = (k, v) => { if (live[k]) live[k].textContent = v; };
   function livePanel() {
     if (mode === 'rec') {
-      const p = rec.pts; put('area', p.length > 2 ? ha(Geo.ringArea(trace(true))) : '–'); put('len', met(Geo.length(p))); const st = offTxt(rec.off || 0); put('side', st[0].toUpperCase() + st.slice(1) + ' (mudar)'); put('n', rec.how === 'corners' ? p.length : p.filter(q => q[5]).length); put('g', (rec.gates || []).length);
-      const w = rec.paused ? 'Pausado' : fix && fix.acc > cfg.maxAcc ? `Precisão pior que ${cfg.maxAcc} m: nada está sendo gravado` : '';
+      const p = rec.pts; put('area', p.length > 2 ? ha(Geo.ringArea(trace(true))) : '–'); put('len', met(Geo.length(p, rec.how === 'corners'))); const st = offTxt(rec.off || 0); put('side', st[0].toUpperCase() + st.slice(1) + ' (mudar)'); put('n', rec.how === 'corners' ? p.length : p.filter(q => q[5]).length); put('g', (rec.gates || []).length);
+      const w = rec.paused ? 'Pausado' : fix && fix.acc > cfg.maxAcc ? `Sinal fraco (± ${Math.round(fix.acc)} m, seu limite é ${cfg.maxAcc} m). ` + (rec.how === 'track' ? 'O trajeto não está sendo gravado.' : 'O canto pode sair menos exato.') : '';
       live.warn.hidden = !w; live.warn.textContent = w;
     } else if (mode === 'nav') navLive();
     else if (mode === 'vist') {
@@ -400,11 +425,29 @@
     let best = null;
     for (let i = closed ? 0 : 1; i < pts.length; i++) {
       const a = pts[(i + pts.length - 1) % pts.length], b = pts[i], s = Geo.toSegment(p, a, b);
-      if (s.d <= max && (!best || s.d < best.d)) best = { d: s.d, p: [a[0] + (b[0] - a[0]) * s.t, a[1] + (b[1] - a[1]) * s.t], rumo: Math.round(Geo.bearing(a, b) * 10) / 10 };
+      const sc = s.d + (Geo.dist(a, b) < 10 ? 3 : 0);      // trecho curtinho tem direção pouco confiável
+      if (s.d <= max && (!best || sc < best.sc)) best = { sc, d: s.d, p: [a[0] + (b[0] - a[0]) * s.t, a[1] + (b[1] - a[1]) * s.t], rumo: Math.round(Geo.bearing(a, b) * 10) / 10 };
     }
     return best;
   }
-  const gateOn = (g, pts, closed) => onFence(g.p, pts, closed, Math.max(15, Math.abs(rec.off || 0) + 10)) || { p: g.p };
+  const giro = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+  // Marcando cantos, a porteira fica no trecho entre o último canto marcado antes dela (g.k) e o seguinte
+  function gateOn(g, pts, closed, aoVivo) {
+    const max = Math.max(15, Math.abs(rec.off || 0) + 10), n = pts.length;
+    if (rec.how === 'corners' && g.k > 0 && n > 1) {
+      const i = Math.min(g.k, n);
+      if (i === n && !closed) { if (aoVivo) return { p: g.p }; }
+      else {
+        const a = pts[i - 1], b = pts[i % n], s = Geo.toSegment(g.p, a, b);
+        if (s.d <= max) {
+          let rumo = Geo.bearing(a, b); const z = pts[i - 2] || closed && pts[(i - 2 + n) % n], c = pts[i + 1] || closed && pts[(i + 1) % n];
+          if (n > 3 && Geo.dist(a, b) < 15 && z && c) { const m = Geo.bearing(z, c); if (giro(m, rumo) < 45) rumo = m; }   // vão curto: a direção vem dos trechos vizinhos
+          return { d: s.d, p: [a[0] + (b[0] - a[0]) * s.t, a[1] + (b[1] - a[1]) * s.t], rumo: Math.round(rumo * 10) / 10 };
+        }
+      }
+    }
+    return onFence(g.p, pts, closed, max) || { p: g.p };
+  }
   function nearFence(p) {
     let best = null;
     for (const it of items) if (it.type !== 'point' && it.kind !== 'Estrada') { const f = onFence(p, it.coords, it.type === 'poly', 15); if (f && (!best || f.d < best.d)) best = f; }
@@ -428,14 +471,50 @@
     P.push([fix.p[0], fix.p[1], Math.round(fix.acc * 10) / 10, fix.t, rec.off || 0, 1]);
     rec.rev = (rec.rev || 0) + 1; saveRec(); beep(1); livePanel(); draw(); toast(`Canto ${P.filter(p => p[5]).length} marcado.`, 2500);
   }
+  const peso = (a, b) => { const u = 1 / Math.pow(a[2] || 5, 2), v = 1 / Math.pow(b[2] || 5, 2), t = u + v; return [(a[0] * u + b[0] * v) / t, (a[1] * u + b[1] * v) / t, Math.round(((a[2] || 5) + (b[2] || 5)) / 2 * 10) / 10, b[3] || a[3]]; };
+  function addCorner() {
+    const P = rec.pts, up = m => { saveRec(); livePanel(); draw(); toast(m, 3000); };
+    const novo = p => snap(p, q => { P.push([q[0], q[1], q[2], Date.now()]); delete rec.fecho; up(`Canto ${P.length} marcado (± ${nf(p[2], 0)} m).`); });
+    average('Marcando canto ' + (P.length + 1), p => {
+      let i = -1, d = cfg.snap;
+      P.forEach((q, j) => { const e = Geo.dist(p, q); if (e <= d) { d = e; i = j; } });
+      if (i < 0) return novo(p);
+      const opt = (t, s, f) => h('button', { className: 'opt', onclick: () => { closeSheet(); f(); } }, h('b', null, t), h('span', null, s));
+      sheet(`Você está a ${nf(d, 1)} m do canto ${i + 1}`, [
+        i === 0 && P.length > 2 && opt('Dei a volta: terminar', `A diferença de ${nf(d, 1)} m para o canto 1 mostra quanto o GPS variou nesta volta.`, () => { rec.fecho = d; saveRec(); finishRec(); }),
+        opt(`É o canto ${i + 1}: refinar`, 'Junta esta leitura com a anterior, sem criar canto repetido.', () => { P[i] = peso(P[i], [...p, Date.now()]); up(`Canto ${i + 1} refinado.`); }),
+        opt(`É outro: marcar canto ${P.length + 1}`, 'Por exemplo, os dois palanques de um corredor estreito.', () => novo(p))
+      ]);
+    });
+  }
+  function undo() {
+    const G = rec.gates || [], P = rec.pts, g = G[G.length - 1];
+    let m = 'Não há nada para desfazer.';
+    if (g && (g.k >= P.length || !P.length)) { G.pop(); m = 'Última porteira removida.'; } else if (P.length) { m = `Canto ${P.length} removido.`; P.pop(); }
+    delete rec.fecho; saveRec(); livePanel(); draw(); toast(m, 2500);
+  }
+  // Grupos de cantos seguidos mais próximos que o limite; devolve null se não houver
+  function repetidos() {
+    const P = rec.pts, n = P.length, g = [];
+    if (rec.how !== 'corners' || !(cfg.snap > 0) || n < 4) return null;
+    P.forEach((p, i) => { const u = g[g.length - 1]; if (u && Geo.dist(P[u[u.length - 1]], p) <= cfg.snap) u.push(i); else g.push([i]); });
+    if (g.length > 1 && Geo.dist(P[0], P[n - 1]) <= cfg.snap) g[0].push(...g.pop());
+    return g.length < n && g.length > 2 ? g : null;
+  }
+  function juntar(g) {
+    const P = rec.pts, em = []; g.forEach((u, j) => u.forEach(i => { em[i] = j; }));
+    rec.pts = g.map(u => u.map(i => P[i]).reduce(peso));
+    (rec.gates || []).forEach(q => { if (q.k > 0) q.k = em[Math.min(q.k, P.length) - 1] + 1; });
+    rec.rev = (rec.rev || 0) + 1; saveRec(); livePanel(); draw(); finishRec(); toast(`Ficaram ${g.length} cantos.`, 3000);
+  }
   function markGate() {
-    if (!goodFix()) return;
-    const p = fix.p.slice(), L = larguraField();        // posição do toque, não de quando terminar de escolher
+    if (!fresh()) return toast('Sem sinal de GPS agora.');
+    const p = fix.p.slice(), fraco = fix.acc > cfg.maxAcc && `Sinal fraco agora (± ${Math.round(fix.acc)} m): a posição ao longo da cerca pode sair deslocada.`, L = larguraField();        // posição do toque, não de quando terminar de escolher
     sheet('Porteira', [
-      h('p', { className: 'note' }, 'Toque quando estiver em frente ao meio da porteira. Ela será colocada em cima da cerca.'), L.el,
+      h('p', { className: 'note' }, 'Toque quando estiver em frente ao meio da porteira. Ela será colocada em cima da cerca.'), fraco && h('p', { className: 'alert' }, fraco), L.el,
       h('div', { className: 'row' }, btn('Marcar porteira', 'p', () => {
         const w = L.get(); if (!w) return toast('Informe uma largura entre 0,1 e 30 m.');
-        cfg.larg = w; kvSet('cfg', cfg); (rec.gates = rec.gates || []).push({ p, larg: w }); closeSheet(); saveRec(); beep(1); livePanel(); draw(); toast(`Porteira de ${nf(w, w % 1 ? 1 : 0)} m marcada.`, 2500);
+        cfg.larg = w; kvSet('cfg', cfg); (rec.gates = rec.gates || []).push({ p, larg: w, k: rec.pts.length }); closeSheet(); saveRec(); beep(1); livePanel(); draw(); toast(`Porteira de ${nf(w, w % 1 ? 1 : 0)} m marcada.`, 2500);
       }))
     ]);
   }
@@ -454,6 +533,12 @@
         cfg.lado = lado; if (lado) cfg.dcerca = v; kvSet('cfg', cfg); done(lado * (lado ? v : 0));
       }))
     ]);
+  }
+  let badT = 0, badOn = false;
+  function signal() {
+    if (mode === 'rec' && (rec.how !== 'track' || rec.paused)) { badT = 0; badOn = false; return; }
+    if (fix.acc > cfg.maxAcc) { badT = badT || fix.t; if (!badOn && fix.t - badT > 5000) { badOn = true; beep(3, 440); toast(mode === 'rec' ? 'Sinal fraco: o trajeto parou de ser gravado. Se a cerca é reta, pode seguir, pois o trecho vira linha reta. Se tem curva, espere aqui.' : 'Sinal fraco: a cerca não está sendo marcada como repassada.', 9000); } }
+    else { if (badOn) { beep(1, 1300); toast('Sinal voltou. Gravando de novo.', 3000); } badT = 0; badOn = false; }
   }
   function recFix() {
     if (rec.how !== 'track' || rec.paused || fix.acc > cfg.maxAcc) return;
@@ -475,10 +560,17 @@
         dropRec(); fit([it]); toast(it.name + ' salvo' + (gs.length ? ` com ${gs.length} porteira(s).` : '.'));
       });
     };
+    const A = rec.pts.map(p => p[2]).filter(a => a > 0), dup = repetidos(); let q = '';
+    if (rec.how === 'corners' && n > 2 && A.length) {
+      const m = A.reduce((a, b) => a + b, 0) / A.length, w = Math.max(...A);
+      q = `Precisão dos cantos: média ± ${nf(m, 0)} m, pior ± ${nf(w, 0)} m (canto ${rec.pts.findIndex(p => p[2] === w) + 1}). Erro estimado da área: cerca de ± ${nf(Geo.areaSigma(rec.pts, m / Math.SQRT2) / 1e4, 2)} ha.` + (rec.fecho != null ? ` A volta fechou a ${nf(rec.fecho, 1)} m do início.` : '');
+    }
     sheet('Terminar medição', [
+      dup && h('button', { className: 'opt', onclick: () => juntar(dup) }, h('b', null, 'Juntar cantos repetidos'), h('span', null, dup.filter(u => u.length > 1).map(u => u.map(i => i + 1).join(' e ')).join('; ') + `: estão a menos de ${nf(cfg.snap, 0)} m um do outro.`)),
       n > 2 && h('button', { className: 'opt', onclick: () => make('poly') }, h('b', null, 'Fechar como piquete'), h('span', null, `${ha(Geo.ringArea(trace(true)))}` + (hasOff() ? ` na cerca (${ha(Geo.ringArea(rec.pts))} pelo caminho que você fez). ` : '. ') + (rec.how === 'track' && gap > 15 ? `Atenção: você está a ${met(gap)} do início; esse trecho será fechado em linha reta.` : 'O último ponto será ligado ao primeiro.'))),
       n > 1 && h('button', { className: 'opt', onclick: () => make('line') }, h('b', null, 'Salvar como cerca (linha aberta)'), h('span', null, met(Geo.length(trace(false))))),
       n > 1 && rec.how === 'track' && h('button', { className: 'opt', onclick: () => sideSheet('Corrigir o percurso inteiro', rec.off || 0, 'Aplicar em todo o percurso', o => { rec.off = o; rec.rev = (rec.rev || 0) + 1; rec.pts.forEach(p => { p[4] = o; }); saveRec(); livePanel(); draw(); finishRec(); }) }, h('b', null, 'Corrigir lado ou distância da cerca'), h('span', null, 'Se errou o lado, troque aqui antes de salvar.')),
+      q && h('p', { className: 'note' }, q),
       n < 2 && h('p', { className: 'note' }, 'Ainda não há pontos suficientes para salvar.'),
       h('div', { className: 'row' }, btn('Voltar a medir', '', () => closeSheet()), btn('Descartar', 'd', () => { if (!n || confirm((rec.gates || []).length ? 'Descartar esta medição e as porteiras marcadas nela?' : 'Descartar esta medição?')) { closeSheet(); dropRec(); } }))
     ]);
@@ -631,7 +723,7 @@
       okN > 0 && h('div', { className: 'row' }, btn('Limpar marcações OK', '', () => { delete it.ok; reload(); })),
       h('h3', null, it.type === 'point' ? 'Coordenada' : `Cantos (${n})`), fmtSel,
       h('ul', { className: 'list' }, it.coords.slice(0, 400).map((c, i) => h('li', null,
-        h('button', { className: 'main', onclick: () => vertex(it, i, reload) }, h('b', null, (it.type === 'point' ? '' : `${i + 1}. `) + Geo.format(c, cfg.fmt)), h('span', null, [it.ok && it.ok[i] && 'OK' + (it.ok[i].d != null ? ` a ${nf(it.ok[i].d, 1)} m` : ''), it.type !== 'point' && (it.type === 'poly' || i < n - 1) && `${met(Geo.dist(c, it.coords[(i + 1) % n]))} até o próximo`].filter(Boolean).join(', '))),
+        h('button', { className: 'main', onclick: () => vertex(it, i, reload) }, h('b', null, (it.type === 'point' ? '' : `${i + 1}. `) + Geo.format(c, cfg.fmt)), h('span', null, [it.how === 'corners' && c[2] > 0 && `± ${nf(c[2], 0)} m`, it.ok && it.ok[i] && 'OK' + (it.ok[i].d != null ? ` a ${nf(it.ok[i].d, 1)} m` : ''), it.type !== 'point' && (it.type === 'poly' || i < n - 1) && `${met(Geo.dist(c, it.coords[(i + 1) % n]))} até o próximo`].filter(Boolean).join(', '))),
         it.type !== 'point' && h('button', { className: 'go', onclick: () => go(it, i) }, 'Ir')))),
       n > 400 && h('p', { className: 'note' }, 'Mostrando os 400 primeiros.'),
       n > 1 && h('div', { className: 'row' }, btn('Copiar todas', '', () => copy(it.coords.map(c => Geo.format(c, cfg.fmt)).join('\n'))))
@@ -676,7 +768,7 @@
     if (ANDROID) toast(`Arquivo "${fn}" salvo em Downloads.\nPara enviar no WhatsApp: clipe → Documento → Downloads.`, 12000);
   }
   async function fileSheet() {
-    const b = await kvGet('backup'), off = await offlineOk(), F = [['maxAcc', 'Ignorar GPS com precisão pior que (m)', 3, 50], ['minDist', 'Distância entre pontos ao percorrer (m)', 1, 50], ['tol', 'Simplificar o traçado em até (m)', 0, 10], ['avg', 'Tempo parado para marcar canto (s)', 3, 120], ['snap', 'Oferecer canto existente até (m), 0 desliga', 0, 30], ['arrive', 'Avisar chegada a (m)', 1, 50], ['cover', 'Considerar cerca repassada até (m)', 3, 50]];
+    const b = await kvGet('backup'), off = await offlineOk(), F = [['maxAcc', 'Ignorar GPS com precisão pior que (m)', 3, 50], ['minDist', 'Distância entre pontos ao percorrer (m)', 1, 50], ['tol', 'Simplificar o traçado em até (m)', 0, 10], ['avg', 'Tempo parado para marcar canto (s)', 3, 120], ['snap', 'Avisar canto repetido ou vizinho até (m), 0 desliga', 0, 30], ['arrive', 'Avisar chegada a (m)', 1, 50], ['cover', 'Considerar cerca repassada até (m)', 3, 50]];
     sheet('Arquivo', [
       h('button', { className: 'opt', onclick: pick }, h('b', null, 'Importar KMZ ou KML'), h('span', null, IOS ? 'Do app Arquivos, iCloud, WhatsApp salvo em Arquivos' : 'De Downloads, Google Drive ou outra pasta do aparelho')),
       h('button', { className: 'opt', onclick: () => exportar(items, 'Fazenda') }, h('b', null, 'Exportar tudo em KMZ'), h('span', null, b ? 'Última exportação: ' + new Date(b).toLocaleDateString('pt-BR') : 'Você ainda não exportou. Os dados existem só neste aparelho.')),
@@ -710,8 +802,32 @@
   $('bMe').onclick = () => { compass(); if (!fix) { startGps(); toast('Procurando a posição…'); } center(); };
   $('gps').onclick = () => {
     if (!fix || gpsErr) { startGps(); return toast('Se a localização estiver bloqueada: ' + (IOS ? 'Ajustes → Privacidade e Segurança → Serviços de Localização → Safari (Sites) → Durante o Uso, com Localização Precisa ligada.' : 'ligue a Localização do aparelho. Depois, no Chrome, toque em ⋮ → Configurações → Configurações do site → Local e permita este site, com localização precisa.'), 12000); }
-    copy(Geo.format(fix.p, cfg.fmt));
+    gpsSheet();
   };
+  /* Teste parado: serve para comparar modo avião, pouca energia e locais diferentes */
+  async function gpsSheet() {
+    const T0 = await kvGet('gpstest') || [], D = 30;
+    const now = h('p', { style: 'font-weight:700' }), bar = h('progress', { max: D, value: 0, hidden: true }), info = h('p', { className: 'note' }, `Fique parado ${D} segundos. Repita no mesmo lugar mudando uma condição por vez e compare.`);
+    const ck = ['Modo avião', 'Pouca energia', 'Coberto'].map(t => h('label', { style: 'display:flex;gap:12px;align-items:center;min-height:46px;margin:0;font-size:17px' }, h('input', { type: 'checkbox', value: t, style: 'width:26px;min-height:26px;flex:none' }), t === 'Coberto' ? 'Perto de casa, muro ou árvore' : t + ' ligado' + (t === 'Pouca energia' ? ' (bateria amarela)' : '')));
+    let got = null, iv = 0;
+    const cur = () => { now.textContent = `${Geo.format(fix.p, cfg.fmt)} (± ${Math.round(fix.acc)} m)`; };
+    const l = f => { cur(); if (got) got.push(f); }, list = h('ul', { className: 'list' });
+    const paint = () => list.replaceChildren(...T0.map(t => h('li', null, h('div', { style: 'padding:8px 0;font-variant-numeric:tabular-nums' }, h('b', null, `± ${nf(t.acc, 0)} m, variando ${nf(t.sp, 1)} m`), h('span', null, `${new Date(t.t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}, ${t.n} leituras. ${t.c.join(', ') || 'Tudo desligado, céu aberto'}`)))));
+    const go = btn('Testar GPS por 30 s', 'p', () => {
+      if (!fresh()) return toast('Sem sinal de GPS agora.');
+      got = [fix]; const t0 = Date.now(); bar.hidden = false; go.disabled = true;
+      iv = setInterval(() => {
+        const s = (Date.now() - t0) / 1000; bar.value = s; if (s < D) return;
+        clearInterval(iv); const a = got.map(f => f.acc).sort((x, y) => x - y);
+        T0.unshift({ t: Date.now(), acc: a[a.length >> 1], sp: spread(got), n: got.length, c: ck.map(c => c.firstChild).filter(c => c.checked).map(c => c.value) }); T0.length = Math.min(T0.length, 12);
+        got = null; bar.hidden = true; go.disabled = false; kvSet('gpstest', T0); paint(); beep(2);
+      }, 250);
+    }, { style: 'width:100%' });
+    cur(); paint();
+    sheet('GPS', [now, btn('Copiar coordenada', '', () => copy(Geo.format(fix.p, cfg.fmt)), { style: 'width:100%' }), h('h3', null, 'Teste de precisão'), info, ck, go, bar, list,
+      h('p', { className: 'note' }, '"±" é o erro que o aparelho declara. "Variando" é quanto as leituras se espalharam; não acusa um desvio igual em todas.')], () => { clearInterval(iv); listeners.delete(l); });
+    listeners.add(l);
+  }
 
   /* ================= Instalação no Android ================= */
   let convite = null, vendoInst = false;       // convite: evento do Chrome que permite instalar por botão
