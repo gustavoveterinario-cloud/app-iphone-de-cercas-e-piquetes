@@ -197,6 +197,46 @@
   function setProj() { const l = Geo.local(view.lat, view.lon), my = midY(); proj = { to: p => { const q = l.xy(p); return [W / 2 + q[0] * view.s, my - q[1] * view.s]; }, from: (x, y) => l.ll([(x - W / 2) / view.s, (my - y) / view.s]) }; }
   function path(pts, closed) { cx.beginPath(); pts.forEach((p, i) => { const q = proj.to(p); i ? cx.lineTo(q[0], q[1]) : cx.moveTo(q[0], q[1]); }); if (closed) cx.closePath(); }
   function label(t, x, y, bold) { cx.font = (bold ? '700 ' : '600 ') + '14px -apple-system,system-ui,sans-serif'; cx.textAlign = 'center'; cx.lineWidth = 4; cx.lineJoin = 'round'; cx.strokeStyle = '#fff'; cx.strokeText(t, x, y); cx.fillStyle = '#10201a'; cx.fillText(t, x, y); }
+  /* Medida de cada lado. Marcado canto a canto: um lado por par de cantos. Traçado percorrido: junta os
+     trechinhos quase alinhados, senão uma cerca reta apareceria picada em vários pedaços. */
+  const ladosC = new WeakMap();
+  function lados(it) {
+    const c = it.coords, fechado = it.type === 'poly', k = c.length + ':' + c.map(p => p[0] + p[1]).reduce((a, b) => a + b, 0) + (it.how || ''), m = ladosC.get(it);
+    if (m && m.k === k) return m.v;
+    let idx = c.map((_, i) => i); const n = c.length;
+    if (it.how === 'track' || it.how === 'kmz' && n > 12) {
+      const q = (fechado ? c.concat([c[0]]) : c).map((p, i) => [p[0], p[1], i]);
+      idx = Geo.simplify(q, 5).map(p => p[2]); if (fechado) idx.pop();
+      if (fechado && idx.length > 3 && Geo.toSegment(c[0], c[idx[idx.length - 1]], c[idx[1]]).d < 5) idx.shift();   // começou no meio de um lado
+    }
+    const v = [];
+    for (let j = 0; j < (fechado ? idx.length : idx.length - 1); j++) {
+      const a = idx[j], b = idx[(j + 1) % idx.length]; let L = 0;
+      for (let i = a; i !== b; i = (i + 1) % n) L += Geo.dist(c[i], c[(i + 1) % n]);
+      v.push([c[a], c[b], L]);
+    }
+    ladosC.set(it, { k, v }); return v;
+  }
+  // Escreve a medida ao longo do lado, por dentro do piquete, só onde cabe sem cobrir outra etiqueta
+  function cotas(list, used, dentro) {
+    if (fix) { const q = proj.to(fix.p); used.push([q[0] - 11, q[1] - 11, q[0] + 11, q[1] + 11]); }
+    cx.font = '600 13px -apple-system,system-ui,sans-serif';
+    for (const [pa, pb, L] of list) {
+      const a = proj.to(pa), b = proj.to(pb), dx = b[0] - a[0], dy = b[1] - a[1], px = Math.hypot(dx, dy), t = met(L), w = cx.measureText(t).width;
+      if (px < w + 14 || Math.max(a[0], b[0]) < 0 || Math.min(a[0], b[0]) > W || Math.max(a[1], b[1]) < 0 || Math.min(a[1], b[1]) > H) continue;
+      const lado = dentro || 1, nx = -dy / px * lado * 11, ny = dx / px * lado * 11, co = Math.abs(dx / px), si = Math.abs(dy / px), hw = (w * co + 13 * si) / 2, hh = (w * si + 13 * co) / 2;
+      let ang = Math.atan2(dy, dx); if (ang > Math.PI / 2 - .2) ang -= Math.PI; else if (ang <= -Math.PI / 2 - .2) ang += Math.PI;   // vertical: sempre lido de baixo para cima
+      for (const f of [.5, .36, .64, .25, .75]) {
+        if (Math.min(f, 1 - f) * px < w / 2 + 4) continue;
+        const x = a[0] + dx * f + nx, y = a[1] + dy * f + ny, k = [x - hw, y - hh, x + hw, y + hh];
+        if (k[0] < 0 || k[2] > W || used.some(u => k[0] < u[2] && k[2] > u[0] && k[1] < u[3] && k[3] > u[1])) continue;
+        used.push(k); cx.save(); cx.translate(x, y); cx.rotate(ang); cx.font = '600 13px -apple-system,system-ui,sans-serif'; cx.textAlign = 'center'; cx.lineWidth = 4; cx.lineJoin = 'round';
+        cx.strokeStyle = '#fff'; cx.strokeText(t, 0, 4.5); cx.fillStyle = '#7a2e0c'; cx.fillText(t, 0, 4.5); cx.restore(); break;
+      }
+    }
+  }
+  // +1 ou -1: para que lado da borda, na tela, fica o interior do anel
+  function interior(c) { let t = 0; const q = c.map(proj.to); for (let i = 0, j = q.length - 1; i < q.length; j = i++) t += q[j][0] * q[i][1] - q[i][0] * q[j][1]; return t >= 0 ? 1 : -1; }
   // Numera pontos procurando um lado livre; list = [{q:[x,y], t}]
   function tags(list) {
     cx.font = '600 14px -apple-system,system-ui,sans-serif';
@@ -207,6 +247,7 @@
       const d = c.find(k => { const b = box(k); return !used.some(u => b[0] < u[2] && b[2] > u[0] && b[1] < u[3] && b[3] > u[1]); }) || c[0];
       used.push(box(d)); label(o.t, o.q[0] + d[0], o.q[1] + d[1]);
     }
+    return used;
   }
   function dot(p, r, c, b) { const q = proj.to(p); cx.beginPath(); cx.arc(q[0], q[1], r, 0, 7); cx.fillStyle = c; cx.fill(); cx.lineWidth = 2; cx.strokeStyle = b || '#fff'; cx.stroke(); return q; }
   function gate(p, w, rumo, larga) {
@@ -239,6 +280,7 @@
     for (const it of vis) if (it.kind === 'Porteira' && it.type === 'point' && it.larg && it.rumo != null) { const q = gate(it.coords[0], it.larg, it.rumo); if (view.s > .05) { const t = `${it.name} (${larg(it)})`; livre(t, q[0], q[1] - 14) || livre(t, q[0], q[1] + 26); } }
     else if (it.type === 'point') { const q = dot(it.coords[0], 7, it.kind === 'Reparo na cerca' ? (it.ok && it.ok[0] ? '#5a6660' : '#b3261e') : '#7048a8'); if (view.s > .05) livre(it.name, q[0], q[1] - 12) || livre(it.name, q[0], q[1] + 23); }
     for (const it of labels) { const q = proj.to(Geo.centroid(it.coords)); label(it.name, q[0], q[1] - 3, true); label(ha(Geo.area(it.coords, it.holes)), q[0], q[1] + 15); }
+    if (mode !== 'rec' && mode !== 'vist') for (const it of vis) if (it.type !== 'point') cotas(lados(it), used, it.type === 'poly' ? interior(it.coords) : 1);
 
     if (rec) {
       path(rec.pts); cx.strokeStyle = '#d9480f'; cx.lineWidth = 4; cx.stroke();
@@ -246,7 +288,12 @@
       if (hasOff() && rec.pts.length > 1) { path(trace(false)); cx.strokeStyle = '#0b5d3b'; cx.lineWidth = 3; cx.stroke(); }
       for (const g of rec.gates || []) { const f = gateOn(g, trace(false), false, true); if (f.rumo == null) dot(f.p, 7, '#ffd21f', '#10201a'); else gate(f.p, g.larg, f.rumo, true); }
       if (rec.how === 'track' && rec.pts.length) dot(rec.pts[0], 7, '#d9480f');
-      tags((rec.how === 'corners' ? rec.pts : rec.pts.filter(p => p[5])).map((p, i) => ({ q: dot(p, 6, '#d9480f'), t: String(i + 1) })));
+      const ocup = tags((rec.how === 'corners' ? rec.pts : rec.pts.filter(p => p[5])).map((p, i) => ({ q: dot(p, 6, '#d9480f'), t: String(i + 1) })));
+      if (rec.how === 'corners' && rec.pts.length) {
+        const P = rec.pts, u = P[P.length - 1], d = fix ? Geo.dist(u, fix.p) : 0, dentro = P.length > 2 ? interior(P) : 1;
+        if (d > cfg.snap && fresh()) { path([u, fix.p]); cx.setLineDash([3, 6]); cx.lineWidth = 3; cx.strokeStyle = '#0a58ca'; cx.stroke(); cx.setLineDash([]); cotas([[u, fix.p, d]], ocup, dentro); }
+        cotas(P.slice(1).map((p, i) => [P[i], p, Geo.dist(P[i], p)]), ocup, dentro);
+      }
     }
     if (mode === 'nav') {
       const it = byId(nav.id), t = it.coords[nav.i];
@@ -361,6 +408,7 @@
     if (mode === 'rec') {
       P.replaceChildren(
         h('div', { className: 'big' }, stat('area', 'área, se fechar'), stat('len', rec.how === 'corners' ? 'perímetro' : 'percorrido'), stat('n', 'cantos'), stat('g', 'porteiras')),
+        rec.how === 'corners' ? live.last = h('p', { className: 'note', style: 'margin:0 0 8px;font-weight:600', hidden: true }) : null,
         live.warn = h('p', { className: 'alert', hidden: true }),
         rec.how === 'track' ? live.side = btn('', '', () => sideSheet('Daqui em diante', rec.off || 0, 'Aplicar daqui em diante', o => { rec.off = o; closeSheet(); saveRec(); livePanel(); }), { style: 'width:100%' }) : null,
         rec.how === 'corners' ? btn('Marcar canto aqui', 'p', addCorner, { style: 'width:100%' }) : null,
@@ -389,6 +437,7 @@
   function livePanel() {
     if (mode === 'rec') {
       const p = rec.pts; put('area', p.length > 2 ? ha(Geo.ringArea(trace(true))) : '–'); put('len', met(Geo.length(p, rec.how === 'corners'))); const st = offTxt(rec.off || 0); put('side', st[0].toUpperCase() + st.slice(1) + ' (mudar)'); put('n', rec.how === 'corners' ? p.length : p.filter(q => q[5]).length); put('g', (rec.gates || []).length);
+      if (live.last) { const u = p[p.length - 1]; live.last.hidden = !u || !fresh(); if (u && fresh()) live.last.textContent = `Do canto ${p.length} até você: ${met(Geo.dist(u, fix.p))}`; }
       const w = rec.paused ? 'Pausado' : fix && fix.acc > cfg.maxAcc ? `Sinal fraco (± ${Math.round(fix.acc)} m, seu limite é ${cfg.maxAcc} m). ` + (rec.how === 'track' ? 'O trajeto não está sendo gravado.' : 'O canto pode sair menos exato.') : '';
       live.warn.hidden = !w; live.warn.textContent = w;
     } else if (mode === 'nav') navLive();

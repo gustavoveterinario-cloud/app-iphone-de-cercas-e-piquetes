@@ -20,7 +20,7 @@ await canto(54,110);await shot(2);assert((await txt('#sheetTitle')).includes('do
 await B('Desfazer');await w(100);assert((await txt('#toast')).includes('Canto 6 removido'));await canto(54,110);await B('É outro: marcar canto 6');
 await canto(53,208);await canto(0,208);
 await port(0,150);await B('Desfazer');await w(100);assert((await txt('#toast')).includes('porteira removida'));let r=await rec();assert.equal(r.gates.length,1);assert.equal(r.pts.length,8);
-await canto(0,108);await port(0,104);await B('Ver tudo');await w(100);await shot(3);
+await pos(0,150);await w(250);assert(/Do canto 8 até você: 5[78] m/.test(await txt('#panel')),await txt('#panel'));await B('Ver tudo');await w(100);await shot(8);await canto(0,108);await port(0,104);await B('Ver tudo');await w(100);await shot(3);
 await canto(2,101);assert((await txt('#sheetTitle')).includes('do canto 1'));await B('Dei a volta: salvar');await w(200);await shot(4);
 const t=await txt('#sheetBody');assert(/5 e 6: estão/.test(t)&&/A volta fechou a 2/.test(t)&&/Precisão dos cantos/.test(t),t);
 await B('Juntar cantos repetidos');await w(200);r=await rec();assert.equal(r.pts.length,8);assert.deepEqual(r.gates.map(g=>g.k),[4,8]);
