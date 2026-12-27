@@ -13,6 +13,10 @@
     e.append(...ch.flat().filter(c => c != null && c !== false));
     return e;
   }
+  // iPadOS se apresenta como Mac; a tela de toque denuncia
+  const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
+  const ANDROID = /Android/.test(navigator.userAgent);
+  const instalado = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
   const nf = (v, d) => v.toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
   const ha = m2 => nf(m2 / 1e4, 2) + ' ha';
   const met = m => m >= 10000 ? nf(m / 1000, 1) + ' km' : m >= 1000 ? nf(m / 1000, 2) + ' km' : nf(m, m < 20 ? 1 : 0) + ' m';
@@ -30,7 +34,7 @@
     return new Promise((ok, no) => {
       const t = db.transaction(store, mode), r = fn(t.objectStore(store));
       t.oncomplete = () => ok(r && r.result); t.onerror = t.onabort = () => no(t.error);
-    }).catch(e => { toast('ERRO AO GRAVAR no iPhone: ' + (e && e.message || e) + '\nExporte o KMZ agora.', 15000); throw e; });
+    }).catch(e => { toast('ERRO AO GRAVAR no aparelho: ' + (e && e.message || e) + '\nExporte o KMZ agora.', 15000); throw e; });
   }
   const saveItem = it => tx('items', 'readwrite', s => s.put(it));
   const kvSet = (k, v) => tx('kv', 'readwrite', s => s.put(v, k));
@@ -74,7 +78,7 @@
     if (!mode) { if (lock) { lock.release(); lock = null; } return; }
     if (lock || document.hidden || !navigator.wakeLock) return;
     try { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); if (!mode) wake(); }
-    catch (e) { if (wakeWarned) return; wakeWarned = true; toast('Não consegui manter a tela acesa. Em Ajustes do iPhone → Tela e Brilho → Bloqueio Automático, use "Nunca" durante a medição.', 9000); }
+    catch (e) { if (wakeWarned) return; wakeWarned = true; toast('Não consegui manter a tela acesa. ' + (IOS ? 'Em Ajustes → Tela e Brilho → Bloqueio Automático, use "Nunca" durante a medição.' : 'Desligue a economia de bateria e, em Configurações → Tela → Tempo limite da tela, escolha o maior tempo.'), 9000); }
   }
 
   /* ================= GPS ================= */
@@ -669,12 +673,13 @@
       if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f] }); if (all) kvSet('backup', Date.now()); return; }
     } catch (e) { if (e.name === 'AbortError') return; }
     const a = h('a', { href: URL.createObjectURL(f), download: fn }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); if (all) kvSet('backup', Date.now());
+    if (ANDROID) toast(`Arquivo "${fn}" salvo em Downloads.\nPara enviar no WhatsApp: clipe → Documento → Downloads.`, 12000);
   }
   async function fileSheet() {
     const b = await kvGet('backup'), off = await offlineOk(), F = [['maxAcc', 'Ignorar GPS com precisão pior que (m)', 3, 50], ['minDist', 'Distância entre pontos ao percorrer (m)', 1, 50], ['tol', 'Simplificar o traçado em até (m)', 0, 10], ['avg', 'Tempo parado para marcar canto (s)', 3, 120], ['snap', 'Oferecer canto existente até (m), 0 desliga', 0, 30], ['arrive', 'Avisar chegada a (m)', 1, 50], ['cover', 'Considerar cerca repassada até (m)', 3, 50]];
     sheet('Arquivo', [
-      h('button', { className: 'opt', onclick: pick }, h('b', null, 'Importar KMZ ou KML'), h('span', null, 'Do app Arquivos, iCloud, WhatsApp salvo em Arquivos')),
-      h('button', { className: 'opt', onclick: () => exportar(items, 'Fazenda') }, h('b', null, 'Exportar tudo em KMZ'), h('span', null, b ? 'Última exportação: ' + new Date(b).toLocaleDateString('pt-BR') : 'Você ainda não exportou. Os dados existem só neste iPhone.')),
+      h('button', { className: 'opt', onclick: pick }, h('b', null, 'Importar KMZ ou KML'), h('span', null, IOS ? 'Do app Arquivos, iCloud, WhatsApp salvo em Arquivos' : 'De Downloads, Google Drive ou outra pasta do aparelho')),
+      h('button', { className: 'opt', onclick: () => exportar(items, 'Fazenda') }, h('b', null, 'Exportar tudo em KMZ'), h('span', null, b ? 'Última exportação: ' + new Date(b).toLocaleDateString('pt-BR') : 'Você ainda não exportou. Os dados existem só neste aparelho.')),
       h('button', { className: 'opt', onclick: () => exportar(items, 'Fazenda', '.kml') }, h('b', null, 'Exportar tudo em KML'), h('span', null, 'Para programas que não abrem KMZ')),
       h('p', { className: off ? 'note' : 'alert' }, off ? 'App gravado no aparelho: funciona sem internet.' : 'App ainda NÃO gravado para uso sem internet. Abra com internet e espere alguns segundos.'),
       h('h3', null, 'Ajustes'),
@@ -704,9 +709,23 @@
   $('bFit').onclick = () => fit(mode === 'rec' && rec.pts.length ? [{ coords: rec.pts }] : null);
   $('bMe').onclick = () => { compass(); if (!fix) { startGps(); toast('Procurando a posição…'); } center(); };
   $('gps').onclick = () => {
-    if (!fix || gpsErr) { startGps(); return toast('Se a localização estiver bloqueada: Ajustes do iPhone → Privacidade e Segurança → Serviços de Localização → Safari (Sites) → Durante o Uso, com Localização Precisa ligada.', 12000); }
+    if (!fix || gpsErr) { startGps(); return toast('Se a localização estiver bloqueada: ' + (IOS ? 'Ajustes → Privacidade e Segurança → Serviços de Localização → Safari (Sites) → Durante o Uso, com Localização Precisa ligada.' : 'ligue a Localização do aparelho. Depois, no Chrome, toque em ⋮ → Configurações → Configurações do site → Local e permita este site, com localização precisa.'), 12000); }
     copy(Geo.format(fix.p, cfg.fmt));
   };
+
+  /* ================= Instalação no Android ================= */
+  let convite = null, vendoInst = false;       // convite: evento do Chrome que permite instalar por botão
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); convite = e; if (vendoInst) folhaAndroid(); });
+  addEventListener('appinstalled', () => { convite = null; if (vendoInst) closeSheet(); toast('Instalado. Feche o navegador e abra pelo ícone Cercas.', 9000); });
+  function folhaAndroid() {
+    sheet('Instale antes de usar', [
+      convite ? h('p', null, 'Toque em Instalar. Depois abra sempre pelo ícone Cercas, na tela inicial.')
+        : h('p', null, 'No Chrome, toque em ⋮ (em cima, à direita) e depois em "Adicionar à tela inicial" ou "Instalar app". Abra sempre pelo ícone Cercas.'),
+      convite && btn('Instalar', 'p', async () => { const c = convite; convite = null; c.prompt(); const { outcome } = await c.userChoice; if (outcome !== 'accepted' && vendoInst) folhaAndroid(); }, { style: 'width:100%' }),
+      h('div', { className: 'row' }, btn('Só quero olhar', '', () => closeSheet()))
+    ], () => { vendoInst = false; });
+    vendoInst = true;
+  }
 
   /* ================= Início ================= */
   (async function () {
@@ -721,11 +740,11 @@
     if (rec) { if (rec.how === 'track') rec.paused = true; setMode('rec'); toast(rec.how === 'track' ? 'Medição recuperada e pausada. Volte ao ponto onde parou e toque em Continuar.' : 'Medição recuperada. Continue marcando os cantos.', 9000); }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => toast('Falha ao preparar o uso sem internet: ' + e.message, 8000));
-    const ios = /iPhone|iPad/.test(navigator.userAgent);
-    if (ios && !navigator.standalone && !rec) sheet('Instale antes de usar', [
+    if (IOS && !instalado() && !rec) sheet('Instale antes de usar', [
       h('p', null, 'No Safari, toque em Compartilhar (se não aparecer, está no botão •••) e depois em "Adicionar à Tela de Início". Abra sempre pelo ícone.'),
       h('p', { className: 'alert' }, 'O que você cadastrar aqui no navegador não aparece no app instalado: os dados ficam separados.'),
       h('div', { className: 'row' }, btn('Só quero olhar', '', () => closeSheet()))
     ]);
+    if (ANDROID && !instalado() && !rec) folhaAndroid();
   })().catch(e => toast('Falha ao abrir o banco de dados: ' + (e && e.message || e), 20000));
 })();
