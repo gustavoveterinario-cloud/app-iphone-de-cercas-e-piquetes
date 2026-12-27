@@ -855,6 +855,7 @@
       h('button', { className: 'opt', onclick: pick }, h('b', null, 'Importar KMZ ou KML'), h('span', null, IOS ? 'Do app Arquivos, iCloud, WhatsApp salvo em Arquivos' : 'De Downloads, Google Drive ou outra pasta do aparelho')),
       h('button', { className: 'opt', onclick: () => exportar(items, 'Fazenda') }, h('b', null, 'Exportar tudo em KMZ'), h('span', null, b ? 'Última exportação: ' + new Date(b).toLocaleDateString('pt-BR') : 'Você ainda não exportou. Os dados existem só neste aparelho.')),
       h('button', { className: 'opt', onclick: () => exportar(items, 'Fazenda', '.kml') }, h('b', null, 'Exportar tudo em KML'), h('span', null, 'Para programas que não abrem KMZ')),
+      h('button', { className: 'opt', onclick: () => { location.href = 'manual.html'; } }, h('b', null, 'Manual'), h('span', null, 'Passo a passo com figuras, abre sem internet')),
       h('p', { className: off ? 'note' : 'alert' }, off ? 'App gravado no aparelho: funciona sem internet.' : 'App ainda NÃO gravado para uso sem internet. Abra com internet e espere alguns segundos.'),
       h('h3', null, 'Ajustes'),
       F.map(([k, l, mn, mx]) => { const i = h('input', { type: 'number', inputMode: 'decimal', value: cfg[k], min: mn, max: mx, step: 'any' }); i.onchange = () => { const v = parseFloat(i.value.replace(',', '.')); if (isFinite(v)) cfg[k] = Math.max(mn, Math.min(mx, v)); i.value = cfg[k]; kvSet('cfg', cfg); }; return field(l, i); }),
