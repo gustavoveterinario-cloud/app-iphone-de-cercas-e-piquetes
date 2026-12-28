@@ -157,7 +157,7 @@
     const e = ok.filter(o => o[0] >= best - 30).sort((a, b) => a[1] - b[1] || b[0] - a[0])[0], [L1, d0, i, j, fora] = e, out = [];
     // Depois do rabo o contorno se abre de repente; na ponta de um piquete em cunha, abre aos poucos
     const anda = (k, s) => { let t = 0; while (t < 30) { const v = (k + s + m) % m; t += Math.hypot(q[v][0] - q[k][0], q[v][1] - q[k][1]) || 1e-3; k = v; } return q[k]; };
-    const u = anda(i, fora ? 1 : -1), v = anda(j, fora ? -1 : 1); if (Math.hypot(u[0] - v[0], u[1] - v[1]) - d0 < 23) return null;
+    const u = anda(i, fora ? 1 : -1), v = anda(j, fora ? -1 : 1); if (Math.hypot(u[0] - v[0], u[1] - v[1]) - d0 < 25) return null;
     for (let k = fora ? i : j; ; k = (k + 1) % m) { if (P[k][2] >= 0 || k === i || k === j) out.push(P[k][2] >= 0 ? ring[P[k][2]].slice() : [P[k][0], P[k][1]].concat(ring[0].length > 2 ? [ring[0][2]] : [])); if (k === (fora ? j : i)) break; }
     return { coords: out, corte: L1 };
   }

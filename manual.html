@@ -34,7 +34,7 @@ table{width:100%;border-collapse:collapse;font-size:17px}td,th{text-align:left;v
 <p>O app mede piquetes, marca porteiras e mostra qual cerca já foi repassada. Funciona no campo, sem internet.</p>
 <a class="b" href="index.html">Abrir o app</a>
 <nav aria-label="Assuntos">
-<a href="#instalar">1. Instalar</a><a href="#antes">2. Antes de sair para o campo</a><a href="#cantos">3. Medir piquete de cerca reta</a><a href="#percorrer">4. Medir cerca com curva</a><a href="#repassar">5. Repassar as cercas</a><a href="#ir">6. Ir até um ponto</a><a href="#mandar">7. Mandar o arquivo no fim do dia</a><a href="#problemas">8. Se der problema</a>
+<a href="#instalar">1. Instalar</a><a href="#antes">2. Antes de sair para o campo</a><a href="#cantos">3. Medir piquete de cerca reta</a><a href="#corredor">Pasto com manga e corredor</a><a href="#percorrer">4. Medir cerca com curva</a><a href="#repassar">5. Repassar as cercas</a><a href="#ir">6. Ir até um ponto</a><a href="#mandar">7. Mandar o arquivo no fim do dia</a><a href="#problemas">8. Se der problema</a>
 </nav>
 
 <h2 id="instalar">1. Instalar</h2>
@@ -59,6 +59,13 @@ table{width:100%;border-collapse:collapse;font-size:17px}td,th{text-align:left;v
 <ol start="6"><li>Ponha o retiro e o piquete no nome, como "Retiro 1 - Piquete 3", e toque em <b>Salvar</b>.</li></ol>
 <figure><img src="manual/pronto.jpg" width="750" height="1334" loading="lazy" alt="Mapa com o piquete pronto, a área em hectares, a medida dos lados e a porteira"><figcaption>Piquete pronto, com área, lados e porteira</figcaption></figure>
 <p>Marcou um canto errado? Toque em <b>Desfazer</b> na hora.</p>
+<p>Tem moita ou espinho na beira da cerca? Pode desviar. O app liga um canto no outro em linha reta.</p>
+
+<h3 id="corredor">Pasto com manga e corredor</h3>
+<p>Meça nesta ordem: <b>primeiro a manga, depois o corredor e por último os piquetes</b>.</p>
+<ol><li><b>Manga:</b> marque os cantos, bem encostado em cada palanque.</li><li><b>Corredor:</b> meça a largura com trena ou passos. Toque em <b>Medir</b>, em <b>Corredor</b>, digite a largura e toque em <b>Começar o corredor</b>.</li><li>Ande pelo <b>meio</b> dele. Toque em <b>Marcar meio do corredor aqui</b> no começo, em cada curva e no fim.</li><li>Toque em <b>Terminar</b> e em <b>Salvar corredor</b>. O app desenha as duas cercas.</li></ol>
+<figure><img src="manual/corredor.jpg" width="750" height="1334" loading="lazy" alt="Tela do corredor, com a linha do meio, as duas cercas e o botão Marcar meio do corredor aqui"><figcaption>Você anda no meio, o app desenha as cercas</figcaption></figure>
+<ol start="5"><li><b>Piquetes:</b> marque os cantos. Quando o canto já existe no vizinho, toque em <b>Usar o canto existente</b>.</li><li>Se aparecer <b>Confira a divisa</b>, o piquete entrou no vizinho ou não encostou no corredor. Toque em <b>Acertar com os vizinhos</b>.</li></ol>
 
 <h2 id="percorrer">4. Medir cerca com curva</h2>
 <p>Aqui o app grava o caminho enquanto você anda, a cavalo ou de moto.</p>
@@ -84,6 +91,8 @@ table{width:100%;border-collapse:collapse;font-size:17px}td,th{text-align:left;v
 <table>
 <tr><th>O que aparece</th><th>O que fazer</th></tr>
 <tr><td>Número vermelho ou "Sinal fraco"</td><td>Saia de baixo da árvore, segure o celular no alto e espere um minuto. Nos cantos, se não melhorar, dá para usar <b>Marcar assim mesmo</b>.</td></tr>
+<tr><td>"Já existe uma porteira aqui perto"</td><td>Se é a mesma, toque em <b>É a mesma</b>. Uma marcação vale para os dois piquetes.</td></tr>
+<tr><td>"Não dá para descontar"</td><td>Pode ter faltado um canto, ou o piquete já foi medido. Toque em <b>Voltar a medir</b> e confira.</td></tr>
 <tr><td>"Sem GPS"</td><td>Toque nesse aviso. O app mostra onde ligar a localização.</td></tr>
 <tr><td>iPhone pede para desativar o modo avião</td><td>Pode fechar o aviso e continuar.</td></tr>
 <tr><td>O app fechou no meio da medição</td><td>Abra de novo. Ele recupera o que já foi gravado. Se estava percorrendo, volte onde parou e toque em <b>Continuar</b>.</td></tr>

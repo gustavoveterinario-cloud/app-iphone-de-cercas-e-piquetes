@@ -29,7 +29,7 @@ Ao mudar um arquivo, troque `VERSAO` em `sw.js`. Os dados cadastrados são manti
 - Apagar o ícone apaga os dados. Exporte o KMZ com frequência.
 
 ## Arquivos
-`geo.js` cálculos (WGS84, UTM), `kml.js` KML/KMZ, `app.js` telas, `sw.js` uso offline, `libs.js` fflate (MIT) e geomagnetism/WMM2025 (Apache 2.0).
+`geo.js` cálculos (WGS84, UTM), `divisa.js` corredor e sobreposição entre vizinhos, `kml.js` KML/KMZ, `app.js` telas, `sw.js` uso offline, `libs.js` fflate, polygon-clipping, splaytree (MIT), robust-predicates (domínio público) e geomagnetism/WMM2025 (Apache 2.0).
 
 ## Desenvolvimento
 `manual.html` é o manual do usuário; `ferramentas/telas.js` refaz as figuras dele.
@@ -39,11 +39,11 @@ Os testes usam Playwright com Chromium e, em `geo.py`, `pyproj`. Rode na raiz:
     python3 testes/geo.py
     node testes/desvio.js && node testes/rabo.js
     mkdir -p testes/saida
-    python3 testes/servidor.py & node testes/bussola.js && node testes/lado.js && node testes/porteira.js && node testes/campo.js && node testes/medidas.js && node testes/volta.js && node testes/padrao.js && node testes/manual.js && node testes/android.js && node testes/e2e.js $!
+    python3 testes/servidor.py & node testes/bussola.js && node testes/lado.js && node testes/porteira.js && node testes/campo.js && node testes/medidas.js && node testes/volta.js && node testes/padrao.js && node testes/manual.js && node testes/corredor.js && node testes/android.js && node testes/e2e.js $!
 
 O `e2e.js` derruba o servidor no final, para testar sem internet. Testado em campo num iPhone SE em modo avião (27/12/2026); `campo.js` repete aquele percurso.
 
 Para refazer `libs.js`:
 
-    npm i --no-save fflate@0.8.4 geomagnetism@0.2.0 esbuild@0.28.2
+    npm i --no-save fflate@0.8.4 geomagnetism@0.2.0 polygon-clipping@0.15.7 esbuild@0.28.2
     npx esbuild ferramentas/libs-entrada.js --bundle --minify --format=iife --target=safari15 --outfile=libs.js
