@@ -36,7 +36,9 @@
       t.oncomplete = () => ok(r && r.result); t.onerror = t.onabort = () => no(t.error);
     }).catch(e => { toast('ERRO AO GRAVAR no aparelho: ' + (e && e.message || e) + '\nExporte o KMZ agora.', 15000); throw e; });
   }
-  const saveItem = it => tx('items', 'readwrite', s => s.put(it));
+  // Todo item gravado leva o projeto aberto no momento
+  const poe = (s, i) => { if (!i.pj) i.pj = cfg.pj; return s.put(i); };
+  const saveItem = it => tx('items', 'readwrite', s => poe(s, it));
   const kvSet = (k, v) => tx('kv', 'readwrite', s => s.put(v, k));
   const kvGet = k => tx('kv', 'readonly', s => s.get(k));
 
@@ -44,7 +46,12 @@
   const KINDS = { poly: ['Piquete', 'Corredor', 'Área / talhão', 'Reserva / APP', 'Outro'], line: ['Cerca', 'Estrada', 'Outro'], point: ['Canto', 'Reparo na cerca', 'Porteira', 'Bebedouro', 'Cocho', 'Outro'] };
   const TYPE = { poly: 'Piquetes e áreas', line: 'Cercas e linhas', point: 'Pontos' };
   const cfg = { fmt: 'dec', maxAcc: 17, minDist: 3, tol: 1, avg: 10, arrive: 5, cover: 12, snap: 6, lado: 0, dcerca: 2, larg: 4 };
-  let items = [];
+  let todos = [], items = [];      // todos: tudo o que está no aparelho; items: só o projeto aberto
+  let projs = [];          // [{id, nome}]
+  const entra = (...l) => { items.push(...l); todos.push(...l); };
+  const sai = l => { const x = new Set(l); items = items.filter(i => !x.has(i)); todos = todos.filter(i => !x.has(i)); };
+  const projeto = id => projs.find(p => p.id === (id || cfg.pj));
+  const chave = (k, id) => (id || cfg.pj) === 'p1' ? k : k + ':' + (id || cfg.pj);     // volta de repasse e data de exportação são de cada projeto
   let fix = null;          // última posição: {p, acc, t, speed, course}
   let heading = null;      // rumo verdadeiro para onde o aparelho aponta
   let compassOn = false;
@@ -192,7 +199,7 @@
   const cv = $('map'), cx = cv.getContext('2d');
   let W = 0, H = 0;
   function resize() { const r = Math.min(3, devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * r; cv.height = H * r; cx.setTransform(r, 0, 0, r, 0, 0); draw(); }
-  const midY = () => (H - $('bottom').offsetHeight + 60) / 2;
+  const midY = () => (H - $('bottom').offsetHeight + (mode ? 60 : 110)) / 2;
   let proj = null;
   function setProj() { const l = Geo.local(view.lat, view.lon), my = midY(); proj = { to: p => { const q = l.xy(p); return [W / 2 + q[0] * view.s, my - q[1] * view.s]; }, from: (x, y) => l.ll([(x - W / 2) / view.s, (my - y) / view.s]) }; }
   function path(pts, closed) { cx.beginPath(); pts.forEach((p, i) => { const q = proj.to(p); i ? cx.lineTo(q[0], q[1]) : cx.moveTo(q[0], q[1]); }); if (closed) cx.closePath(); }
@@ -348,7 +355,7 @@
     const pts = (list || items).flatMap(i => i.coords); if (!pts.length) { if (fix) { center(); } else toast('Ainda não há nada cadastrado.'); return; }
     const b = Geo.bbox(pts), l = Geo.local((b.s + b.n) / 2, (b.w + b.e) / 2);
     follow = false; view.lat = (b.s + b.n) / 2; view.lon = (b.w + b.e) / 2;
-    view.s = Math.min(6, (W - 90) / Math.max(1, (b.e - b.w) * l.kx), (H - $('bottom').offsetHeight - 170) / Math.max(1, (b.n - b.s) * l.ky));
+    view.s = Math.min(6, (W - 90) / Math.max(1, (b.e - b.w) * l.kx), (H - $('bottom').offsetHeight - (mode ? 170 : 215)) / Math.max(1, (b.n - b.s) * l.ky));
     sideBtn(); draw();
   }
   function center() { follow = true; if (fix) { view.lat = fix.p[0]; view.lon = fix.p[1]; if (view.s < .05) view.s = .8; } sideBtn(); draw(); }
@@ -420,7 +427,7 @@
       if (gate) { it.larg = cfg.larg = w; if (it.rumo == null) { const f = nearFence(it.coords[0]); if (f) it.rumo = f.rumo; } } else if (it.type === 'point') { delete it.larg; delete it.rumo; }
       it.kind = kind.value; it.name = name.value.trim() || auto; it.desc = desc.value.trim();
       try { await saveItem(it); } catch (e) { salvo = false; return; }
-      if (isNew) items.push(it);
+      if (isNew) entra(it);
       closeSheet(); draw(); if (done) done(it); else toast(it.name + ' salvo.');
     };
     sheet(title, [
@@ -431,7 +438,7 @@
   }
 
   /* ================= Painel do modo ativo ================= */
-  function setMode(m) { mode = m; $('tabs').hidden = !!m; $('panel').hidden = !m; $('panel').className = ''; if (m) buildPanel(); wake(); draw(); }
+  function setMode(m) { mode = m; $('tabs').hidden = $('proj').hidden = !!m; $('panel').hidden = !m; $('panel').className = ''; if (m) buildPanel(); wake(); draw(); }
   let live = {};
   const stat = (k, l) => h('div', null, live[k] = h('b', null, '–'), h('span', null, l));
   function buildPanel() {
@@ -461,7 +468,7 @@
         h('div', { className: 'big' }, stat('done', 'repassado'), stat('left', 'falta'), stat('pc', 'do total')),
         h('p', { className: 'note' }, 'Laranja: falta passar. Azul: já passou.'),
         h('div', { className: 'row' }, btn('Marcar reparo', 'p', () => newPoint('Reparo na cerca')), btn('Porteira', '', () => newPoint('Porteira'))),
-        h('div', { className: 'row' }, btn('Pausar e sair', '', () => { kvSet('vist', vist); setMode(null); toast('Progresso guardado. Toque em Repassar para continuar.'); }), btn('Encerrar', 'd', endVist)));
+        h('div', { className: 'row' }, btn('Pausar e sair', '', () => { kvSet(chave('vist'), vist); setMode(null); toast('Progresso guardado. Toque em Repassar para continuar.'); }), btn('Encerrar', 'd', endVist)));
     }
     livePanel();
   }
@@ -641,7 +648,7 @@
     if (l) { const d = Geo.dist(l, q), dt = (q[3] - l[3]) / 1000; if (d < cfg.minDist || d / Math.max(.5, dt) > 50) return; }
     rec.pts.push(q); saveRec();
   }
-  function startRec(how, off, corr) { closeSheet(); if (!fix) return toast('Espere o GPS achar a posição.'); rec = { how, pts: [], off: off || 0, paused: false, t0: Date.now() }; if (corr) rec.corr = corr; follow = true; saveRec(); setMode('rec'); if (how === 'track') { recFix(); livePanel(); } center(); }
+  function startRec(how, off, corr) { closeSheet(); if (!fix) return toast('Espere o GPS achar a posição.'); rec = { how, pts: [], off: off || 0, paused: false, t0: Date.now(), pj: cfg.pj }; if (corr) rec.corr = corr; follow = true; saveRec(); setMode('rec'); if (how === 'track') { recFix(); livePanel(); } center(); }
   const dropRec = () => { rec = null; kvSet('rec', null); setMode(null); };
   function finishRec(direto) {
     if (rec.corr) return finishCorr();
@@ -653,7 +660,7 @@
       if (type === 'poly' && !pronto) return conferir({ type, coords: c }, x => make(type, x));
       form({ id: uid(), type, kind: KINDS[type][0], coords: c, holes: pronto && pronto.holes && pronto.holes.length ? pronto.holes : undefined, desvio, off: rec.how === 'track' && us.length === 1 && !(pronto && pronto.mudou) ? us[0] : undefined, semLado: pronto && pronto.mudou && rec.how === 'track' ? 1 : undefined, created: Date.now(), how: rec.how }, type === 'poly' ? 'Novo piquete' : 'Nova cerca', async it => {
         const gs = (rec.gates || []).map(g => { const f = gateOn(g, it.coords, type === 'poly'); return { id: uid(), type: 'point', kind: 'Porteira', name: '', larg: g.larg, rumo: f.rumo, coords: [f.p], created: Date.now(), how: rec.how }; });
-        if (gs.length) { for (const g of gs) { g.name = nextName('Porteira'); items.push(g); } try { await tx('items', 'readwrite', s => { gs.forEach(g => s.put(g)); }); } catch (e) { return; } }
+        if (gs.length) { for (const g of gs) { g.name = nextName('Porteira'); entra(g); } try { await tx('items', 'readwrite', s => { gs.forEach(g => poe(s, g)); }); } catch (e) { return; } }
         dropRec(); fit([it]); toast(it.name + ' salvo' + (gs.length ? ` com ${gs.length} porteira(s).` : '.'));
       }, q);
     };
@@ -783,7 +790,7 @@
         const base = { type: t, kind: KINDS[t][0], created: Date.now(), how: 'planta' };
         if (t !== 'point' || c.length === 1) return form(Object.assign({ id: uid(), coords: c, name: t === 'point' ? r.pts[0].name : '' }, base), 'Conferir e salvar', it => { fit([it]); itemSheet(it); });
         const nv = r.pts.map((q, i) => Object.assign({}, base, { id: uid(), name: q.name || 'Ponto ' + (i + 1), coords: [q.p] }));
-        await tx('items', 'readwrite', s => { nv.forEach(i => s.put(i)); }); items.push(...nv); closeSheet(); fit(nv); toast(nv.length + ' pontos criados.');
+        await tx('items', 'readwrite', s => { nv.forEach(i => poe(s, i)); }); entra(...nv); closeSheet(); fit(nv); toast(nv.length + ' pontos criados.');
       }))
     ]);
   }
@@ -850,16 +857,16 @@
       for (let i = 0; i < s.length; i++) if (c[i] === '0' && Math.abs(s[i][0] - fix.p[0]) < dLat && Math.abs(s[i][1] - fix.p[1]) < dLon && Geo.toSegment(s[i], a, fix.p).d <= cfg.cover) { arr = arr || c.split(''); arr[i] = '1'; ch = true; }
       vist.cover[id] = arr ? arr.join('') : c;
     }
-    if (ch && Date.now() - vSave > 3000) { vSave = Date.now(); kvSet('vist', vist); }
+    if (ch && Date.now() - vSave > 3000) { vSave = Date.now(); kvSet(chave('vist'), vist); }
   }
   function vistSheet() {
     const l = items.filter(i => i.type === 'poly' || i.type === 'line' && i.kind !== 'Estrada'); if (!l.length) return toast('Cadastre ou importe piquetes e cercas primeiro.');
-    const start = ids => { closeSheet(); vist = { ids, cover: {}, t0: Date.now() }; kvSet('vist', vist); setMode('vist'); fit(ids.map(byId)); };
+    const start = ids => { closeSheet(); vist = { ids, cover: {}, t0: Date.now() }; kvSet(chave('vist'), vist); setMode('vist'); fit(ids.map(byId)); };
     const cks = l.sort(byName).map(it => h('label', { style: 'display:flex;gap:12px;align-items:center;min-height:48px;margin:0;font-size:17px;border-bottom:1px solid var(--line)' }, h('input', { type: 'checkbox', value: it.id, style: 'width:26px;min-height:26px;flex:none' }), `${it.name} (${met(Geo.length(it.coords, it.type === 'poly'))})`));
     const near = fix && l.filter(i => Geo.dist(fix.p, i.coords[0]) < 50000).length;
     sheet('Repassar cercas', [
       h('p', { className: 'note' }, `O app marca o trecho de cerca quando você passa a até ${cfg.cover} m dele. Divisa entre dois piquetes conta nos dois.`),
-      vist && h('button', { className: 'opt', onclick: () => { closeSheet(); vist.ids = vist.ids.filter(byId); if (!vist.ids.length) { vist = null; kvSet('vist', null); return toast('As cercas dessa volta foram excluídas.'); } setMode('vist'); fit(vist.ids.map(byId)); } }, h('b', null, 'Continuar a volta anterior'), h('span', null, 'Começou em ' + new Date(vist.t0).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))),
+      vist && h('button', { className: 'opt', onclick: () => { closeSheet(); vist.ids = vist.ids.filter(byId); if (!vist.ids.length) { vist = null; kvSet(chave('vist'), null); return toast('As cercas dessa volta foram excluídas.'); } setMode('vist'); fit(vist.ids.map(byId)); } }, h('b', null, 'Continuar a volta anterior'), h('span', null, 'Começou em ' + new Date(vist.t0).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))),
       h('button', { className: 'opt', onclick: () => { if (!vist || confirm('Começar do zero? O progresso anterior será apagado.')) start(l.map(i => i.id)); } }, h('b', null, 'Repassar tudo'), h('span', null, `${l.length} piquetes e cercas`)),
       near === 0 && h('p', { className: 'alert' }, 'Os itens cadastrados estão a mais de 50 km daqui.'),
       h('h3', null, 'Ou escolha'), cks,
@@ -868,7 +875,49 @@
   }
   function endVist() {
     if (!confirm('Encerrar esta volta? O progresso será apagado; os reparos marcados continuam no Cadastro.')) return;
-    vist = null; kvSet('vist', null); setMode(null);
+    vist = null; kvSet(chave('vist'), null); setMode(null);
+  }
+
+  /* ================= Projetos ================= */
+  const igualNome = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
+  const nomeLivre = n => { let k = n, i = 2; while (projs.some(p => igualNome(p.nome, k))) k = `${n} (${i++})`; return k; };
+  function barraProj() { $('bProj').firstChild.textContent = projeto().nome; $('bProj').setAttribute('aria-label', 'Projeto aberto: ' + projeto().nome + '. Trocar de projeto'); }
+  async function criaProj(nome) { const p = { id: uid(), nome }; projs.push(p); await kvSet('projetos', projs); return p; }
+  async function nomeia(p, nome) { p.nome = nome; await kvSet('projetos', projs); barraProj(); }
+  async function abreProj(id) {
+    cfg.pj = id; await kvSet('cfg', cfg); items = todos.filter(i => i.pj === id); vist = await kvGet(chave('vist')) || null;
+    barraProj(); if (items.length) fit(); else if (fix) center(); else draw();
+  }
+  function novoProj() {
+    let k = 1; while (projs.some(p => igualNome(p.nome, 'Projeto ' + k))) k++;
+    const n = h('input', { placeholder: 'Projeto ' + k, autocomplete: 'off' }), vazio = !items.length;
+    sheet('Novo projeto', [
+      h('p', null, vazio ? 'O projeto aberto ainda está vazio. Dê um nome a ele e comece.' : `O mapa começa limpo. ${projeto().nome} continua guardado: para voltar, toque no nome do projeto, em cima do mapa.`),
+      field('Nome (por exemplo, o pasto)', n),
+      h('div', { className: 'row' }, btn(vazio ? 'Salvar nome' : 'Criar projeto', 'p', async () => {
+        const nome = n.value.trim() || 'Projeto ' + k; if (projs.some(p => igualNome(p.nome, nome) && !(vazio && p.id === cfg.pj))) return toast('Já existe um projeto com esse nome.');
+        if (vazio) await nomeia(projeto(), nome); else await abreProj((await criaProj(nome)).id);
+        closeSheet(); toast(`Projeto ${nome} aberto.`);
+      }))
+    ]);
+  }
+  function projSheet() {
+    const resumo = p => { const l = todos.filter(i => i.pj === p.id), q = l.filter(i => i.type === 'poly' && i.kind === 'Piquete'); return !l.length ? 'Vazio' : `${q.length} ${q.length === 1 ? 'piquete' : 'piquetes'}, ${ha(q.reduce((t, i) => t + Geo.area(i.coords, i.holes), 0))}` + (l.length > q.length ? ` e mais ${l.length - q.length} (porteiras, reparos e outros)` : ''); };
+    sheet('Projetos', [
+      btn('+ Novo projeto', 'p', novoProj, { style: 'width:100%' }),
+      projs.slice().sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { numeric: true })).map(p => h('button', { className: 'opt', onclick: async () => { await abreProj(p.id); closeSheet(); toast(`Projeto ${p.nome} aberto.`); }, 'aria-current': p.id === cfg.pj ? 'true' : null }, h('b', null, p.nome + (p.id === cfg.pj ? ' (aberto)' : '')), h('span', null, resumo(p)))),
+      h('h3', null, 'Projeto aberto'),
+      h('div', { className: 'row' }, btn('Mudar o nome', '', () => {
+        const n = h('input', { value: projeto().nome, autocomplete: 'off' });
+        sheet('Mudar o nome', [field('Nome do projeto', n), h('div', { className: 'row' }, btn('Salvar nome', 'p', async () => { const v = n.value.trim(); if (!v) return toast('Escreva um nome.'); if (projs.some(p => p.id !== cfg.pj && igualNome(p.nome, v))) return toast('Já existe um projeto com esse nome.'); await nomeia(projeto(), v); closeSheet(); }))]);
+      }), btn('Excluir projeto', 'd', async () => {
+        const p = projeto(), b = await kvGet(chave('backup')), l = items.slice();
+        if (!confirm(`Excluir o projeto "${p.nome}" e tudo o que há nele (${l.length} ${l.length === 1 ? 'item' : 'itens'})? Não dá para desfazer.\n` + (!l.length ? '' : b ? `Última exportação: ${new Date(b).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}. O que mudou depois disso se perde.` : 'ATENÇÃO: ele nunca foi exportado. Tudo será perdido.'))) return;
+        await tx('items', 'readwrite', s => { l.forEach(i => s.delete(i.id)); }); sai(l); await kvSet(chave('vist'), null); await kvSet(chave('backup'), null);
+        projs = projs.filter(x => x !== p); if (!projs.length) projs.push({ id: uid(), nome: 'Projeto 1' }); await kvSet('projetos', projs);
+        await abreProj(projs[0].id); closeSheet(); toast(`${p.nome} excluído. Aberto: ${projeto().nome}.`);
+      }))
+    ]);
   }
 
   /* ================= Cadastro ================= */
@@ -883,7 +932,7 @@
       return [h('h3', null, `${TYPE[t]} (${l.length})`), h('ul', { className: 'list' }, l.map(it => h('li', null, h('button', { className: 'main', onclick: () => itemSheet(it) }, h('b', null, it.name), h('span', null, sub(it))), t === 'point' && h('button', { className: 'go', onclick: () => go(it, 0) }, 'Ir'))))];
     }));
     q.oninput = fill; fill();
-    sheet('Cadastro', [pq.length > 0 && h('p', { className: 'big' }, h('div', null, h('b', null, ha(pq.reduce((s, i) => s + Geo.area(i.coords, i.holes), 0))), h('span', null, `em ${pq.length} piquete(s)`))), q, box]);
+    sheet('Cadastro', [h('p', { className: 'note' }, `Projeto ${projeto().nome}`), pq.length > 0 && h('p', { className: 'big' }, h('div', null, h('b', null, ha(pq.reduce((s, i) => s + Geo.area(i.coords, i.holes), 0))), h('span', null, `em ${pq.length} piquete(s)`))), q, box]);
   }
   async function copy(t) { try { await navigator.clipboard.writeText(t); toast('Copiado: ' + (t.length > 60 ? 'todas as coordenadas' : t)); } catch (e) { prompt('Copie o texto:', t); } }
   function itemSheet(it) {
@@ -902,7 +951,7 @@
       h('div', { className: 'row' }, btn('Ver no mapa', '', () => { closeSheet(); fit([it]); }), btn('Editar', '', () => form(it, 'Editar'))),
       h('div', { className: 'row' }, btn('Exportar KMZ', '', () => exportar([it], it.name)), btn('Excluir', 'd', async () => {
         if (!confirm(`Excluir "${it.name}"? Não dá para desfazer.`)) return;
-        await tx('items', 'readwrite', s => s.delete(it.id)); items = items.filter(i => i !== it); closeSheet(); draw(); toast(it.name + ' excluído.');
+        await tx('items', 'readwrite', s => s.delete(it.id)); sai([it]); closeSheet(); draw(); toast(it.name + ' excluído.');
       })),
       rb && btn(`Cortar trecho de ida e volta (${met(rb.corte)})`, '', () => {
         if (!confirm(`Retirar do contorno o caminho de ida e volta?\nÁrea: ${ha(A)} → ${ha(Geo.area(rb.coords, it.holes))}\nPerímetro: ${met(Geo.length(it.coords, true))} → ${met(Geo.length(rb.coords, true))}`)) return;
@@ -936,42 +985,65 @@
   /* ================= Arquivo ================= */
   const pick = () => { $('file').value = ''; $('file').click(); };
   $('file').onchange = async e => {
-    const files = [...e.target.files]; let nv = [], dup = 0; const msg = [];
+    const files = [...e.target.files]; const nv = []; let dup = 0; const msg = [];
     // Mesma geometria, com folga de 1e-7 grau (cerca de 1 cm) para o arredondamento do arquivo
     const igual = (a, b) => a.type === b.type && a.coords.length === b.coords.length && a.coords.every((c, i) => Math.abs(c[0] - b.coords[i][0]) < 1e-7 && Math.abs(c[1] - b.coords[i][1]) < 1e-7);
+    let nome = '';
     for (const f of files) try {
       const r = Kml.read(new Uint8Array(await f.arrayBuffer())); msg.push(...r.avisos);
       if (!r.items.length) msg.push(f.name + ': nenhum ponto, linha ou polígono.');
-      for (const i of r.items) { if (items.some(x => igual(x, i)) || nv.some(x => igual(x, i))) { dup++; continue; } nv.push(Object.assign({ id: uid(), kind: KINDS[i.type][0], created: Date.now(), how: 'kmz' }, i)); }
+      nome = nome || r.nome || f.name.replace(/\.[^.]*$/, '').replace(/[ _]\d{4}-\d\d-\d\d.*$/, '').replace(/_/g, ' ').trim();
+      for (const i of r.items) nv.push(Object.assign({ kind: KINDS[i.type][0], how: 'kmz' }, i));
     } catch (err) { msg.push(`${f.name}: ${/zip|EOF|block/i.test(err.message || 'zip') ? 'arquivo corrompido ou não é KMZ/KML' : err.message}`); }
-    if (nv.length) { try { await tx('items', 'readwrite', s => { nv.forEach(i => s.put(i)); }); } catch (er) { return; } items.push(...nv); closeSheet(); fit(nv); }
-    const c = t => nv.filter(i => i.type === t).length;
-    toast([nv.length ? `Importado: áreas ${c('poly')}, linhas ${c('line')}, pontos ${c('point')}.` : 'Nada novo importado.', dup && `${dup} já existiam e foram ignorados.`, ...msg].filter(Boolean).join('\n'), 9000);
+    const novos = pj => { const ja = todos.filter(i => i.pj === pj), v = []; let d = 0; for (const i of nv) { if (i.pj && i.pj !== pj) continue; if (ja.some(x => igual(x, i)) || v.some(x => igual(x, i))) d++; else v.push(i); } return [v, d]; };
+    const poePj = async pjs => {
+      const v = []; for (const pj of pjs) { const [x, d] = novos(pj); dup += d; x.forEach(i => v.push(Object.assign({}, i, { id: uid(), created: Date.now(), pj }))); }
+      if (v.length) { try { await tx('items', 'readwrite', s => { v.forEach(i => poe(s, i)); }); } catch (er) { return; } todos.push(...v); }
+      closeSheet(); if (v.length || pjs[0] !== cfg.pj) { await abreProj(pjs.includes(cfg.pj) ? cfg.pj : pjs[0]); if (pjs.length === 1 && v.length) fit(v); }
+      const c = t => v.filter(i => i.type === t).length;
+      toast([v.length ? `Importado: áreas ${c('poly')}, linhas ${c('line')}, pontos ${c('point')}` + (pjs.length > 1 ? `, em ${pjs.length} projetos.` : '.') : 'Nada novo importado.', dup && `${dup} já existiam e foram ignorados.`, ...msg].filter(Boolean).join('\n'), 9000);
+    };
+    const nomes = [...new Set(nv.map(i => i.pjn).filter(Boolean))];
+    if (nomes.length > 1) {                       // cópia de todos os projetos: cada item volta para o seu
+      const m = {}; for (const n of nomes) m[n] = (projs.find(p => igualNome(p.nome, n)) || await criaProj(n)).id;
+      nv.forEach(i => { i.pj = m[i.pjn] || cfg.pj; delete i.pjn; }); return poePj([...new Set(nv.map(i => i.pj))]);
+    }
+    nv.forEach(i => { delete i.pjn; });
+    if (!nv.length || !novos(cfg.pj)[0].length) return poePj([cfg.pj]);
+    if (!items.length) { if (/^Projeto \d+$/.test(projeto().nome) && nome && !projs.some(p => igualNome(p.nome, nome))) await nomeia(projeto(), nome); return poePj([cfg.pj]); }
+    const outro = projs.find(p => p.id !== cfg.pj && igualNome(p.nome, nome)), livreN = nomeLivre(nome || 'Importado');
+    const op = (t, s2, f, c) => h('button', { className: c || 'opt', onclick: f }, h('b', null, t), h('span', null, s2));
+    sheet('Onde colocar o que veio no arquivo?', [
+      op('Em um projeto novo', `"${livreN}", separado do que já está no mapa.`, async () => poePj([(await criaProj(livreN)).id]), 'opt p'),
+      outro && op(`No projeto ${outro.nome}`, 'Junta com o que já está nele.', () => poePj([outro.id])),
+      op('No projeto aberto', `Junta com ${projeto().nome}.`, () => poePj([cfg.pj]))
+    ]);
   };
   async function exportar(list, name, ext) {
     if (!list.length) return toast('Não há nada para exportar.');
     const d = new Date(), stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const fn = name.replace(/[\\/:*?"<>|]+/g, '-') + ' ' + stamp + (ext || '.kmz');
+    const fn = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\\/:*?"<>|]+/g, '-') + ' ' + stamp + (ext || '.kmz');
     const f = ext === '.kml' ? new File([Kml.build(list, name)], fn, { type: 'application/vnd.google-earth.kml+xml' }) : new File([Kml.kmz(list, name)], fn, { type: 'application/vnd.google-earth.kmz' });
-    const all = list.length === items.length;
+    const all = list === items ? [cfg.pj] : list.length === todos.length ? projs.map(p => p.id) : [], marca = () => all.forEach(id => kvSet(chave('backup', id), Date.now()));
     try {
-      if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f] }); if (all) kvSet('backup', Date.now()); return; }
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f] }); marca(); return; }
     } catch (e) { if (e.name === 'AbortError') return; }
-    const a = h('a', { href: URL.createObjectURL(f), download: fn }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); if (all) kvSet('backup', Date.now());
+    const a = h('a', { href: URL.createObjectURL(f), download: fn }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); marca();
     if (ANDROID) toast(`Arquivo "${fn}" salvo em Downloads.\nPara enviar no WhatsApp: clipe → Documento → Downloads.`, 12000);
   }
   async function fileSheet() {
-    const b = await kvGet('backup'), off = await offlineOk(), F = [['maxAcc', 'Ignorar GPS com precisão pior que (m)', 3, 50], ['minDist', 'Distância entre pontos ao percorrer (m)', 1, 50], ['tol', 'Simplificar o traçado em até (m)', 0, 10], ['avg', 'Tempo parado para marcar canto (s)', 3, 120], ['snap', 'Avisar canto repetido ou vizinho até (m), 0 desliga', 0, 30], ['arrive', 'Avisar chegada a (m)', 1, 50], ['cover', 'Considerar cerca repassada até (m)', 3, 50]];
+    const b = await kvGet(chave('backup')), com = projs.filter(p => todos.some(i => i.pj === p.id)), off = await offlineOk(), F = [['maxAcc', 'Ignorar GPS com precisão pior que (m)', 3, 50], ['minDist', 'Distância entre pontos ao percorrer (m)', 1, 50], ['tol', 'Simplificar o traçado em até (m)', 0, 10], ['avg', 'Tempo parado para marcar canto (s)', 3, 120], ['snap', 'Avisar canto repetido ou vizinho até (m), 0 desliga', 0, 30], ['arrive', 'Avisar chegada a (m)', 1, 50], ['cover', 'Considerar cerca repassada até (m)', 3, 50]];
     sheet('Arquivo', [
       h('button', { className: 'opt', onclick: pick }, h('b', null, 'Importar KMZ ou KML'), h('span', null, IOS ? 'Do app Arquivos, iCloud, WhatsApp salvo em Arquivos' : 'De Downloads, Google Drive ou outra pasta do aparelho')),
-      h('button', { className: 'opt', onclick: () => exportar(items, 'Fazenda') }, h('b', null, 'Exportar tudo em KMZ'), h('span', null, b ? 'Última exportação: ' + new Date(b).toLocaleDateString('pt-BR') : 'Você ainda não exportou. Os dados existem só neste aparelho.')),
-      h('button', { className: 'opt', onclick: () => exportar(items, 'Fazenda', '.kml') }, h('b', null, 'Exportar tudo em KML'), h('span', null, 'Para programas que não abrem KMZ')),
+      h('button', { className: 'opt', onclick: () => exportar(items, projeto().nome) }, h('b', null, 'Exportar tudo em KMZ'), h('span', null, `Projeto ${projeto().nome}. ` + (b ? 'Última exportação: ' + new Date(b).toLocaleDateString('pt-BR') : 'Você ainda não exportou. Os dados existem só neste aparelho.'))),
+      h('button', { className: 'opt', onclick: () => exportar(items, projeto().nome, '.kml') }, h('b', null, 'Exportar tudo em KML'), h('span', null, 'Para programas que não abrem KMZ')),
+      com.length > 1 && h('button', { className: 'opt', onclick: () => exportar(todos.map(i => Object.assign({}, i, { pjn: projeto(i.pj).nome })), 'Todos os projetos') }, h('b', null, 'Exportar todos os projetos'), h('span', null, `Cópia de segurança dos ${com.length} projetos em um arquivo só.`)),
       h('button', { className: 'opt', onclick: () => { location.href = 'manual.html'; } }, h('b', null, 'Manual'), h('span', null, 'Passo a passo com figuras, abre sem internet')),
       h('p', { className: off ? 'note' : 'alert' }, off ? 'App gravado no aparelho: funciona sem internet.' : 'App ainda NÃO gravado para uso sem internet. Abra com internet e espere alguns segundos.'),
       h('h3', null, 'Ajustes'),
       F.map(([k, l, mn, mx]) => { const i = h('input', { type: 'number', inputMode: 'decimal', value: cfg[k], min: mn, max: mx, step: 'any' }); i.onchange = () => { const v = parseFloat(i.value.replace(',', '.')); if (isFinite(v)) cfg[k] = Math.max(mn, Math.min(mx, v)); i.value = cfg[k]; kvSet('cfg', cfg); }; return field(l, i); }),
       h('p', { className: 'note' }, 'O GPS do celular erra tipicamente de 3 a 5 m a céu aberto. Serve para manejo e lotação; não serve para georreferenciamento, escritura ou disputa de divisa.')
-    ].flat(2));
+    ].flat(2).filter(Boolean));
   }
   async function offlineOk() { try { if (!navigator.serviceWorker || !navigator.serviceWorker.controller) return false; return !!(await caches.match('app.js')) && !!(await caches.match('index.html')); } catch (e) { return false; } }
 
@@ -995,6 +1067,7 @@
   $('tabs').querySelectorAll('button').forEach(b => { b.onclick = () => T[b.dataset.t](); });
   $('bFit').onclick = () => fit(mode === 'rec' && rec.pts.length ? [{ coords: rec.pts }] : null);
   $('bMe').onclick = () => { compass(); if (!fix) { startGps(); toast('Procurando a posição…'); } center(); };
+  $('bProj').onclick = projSheet; $('bNovo').onclick = novoProj;
   $('gps').onclick = () => {
     if (!fix || gpsErr) { startGps(); return toast('Se a localização estiver bloqueada: ' + (IOS ? 'Ajustes → Privacidade e Segurança → Serviços de Localização → Safari (Sites) → Durante o Uso, com Localização Precisa ligada.' : 'ligue a Localização do aparelho. Depois, no Chrome, toque em ⋮ → Configurações → Configurações do site → Local e permita este site, com localização precisa.'), 12000); }
     gpsSheet();
@@ -1046,8 +1119,12 @@
     Object.assign(cfg, salvo || {});
     // Uma vez só: aparelhos com limite antigo passam ao padrão novo; depois vale o que o usuário escolher
     if (!salvo || !(salvo.v >= 2)) { cfg.maxAcc = Math.max(17, cfg.maxAcc); cfg.v = 2; kvSet('cfg', cfg); }
-    items = await tx('items', 'readonly', s => s.getAll()) || [];
-    vist = await kvGet('vist') || null; rec = await kvGet('rec') || null;
+    todos = await tx('items', 'readonly', s => s.getAll()) || []; todos.forEach(i => { i.pj = i.pj || 'p1'; });
+    projs = await kvGet('projetos') || [];
+    if (!projs.length) { projs = [{ id: 'p1', nome: todos.length ? 'Medições anteriores' : 'Projeto 1' }]; kvSet('projetos', projs); }
+    todos.forEach(i => { if (!projeto(i.pj)) projs.push({ id: i.pj, nome: nomeLivre('Recuperado') }); });
+    rec = await kvGet('rec') || null; if (rec) cfg.pj = rec.pj || 'p1'; if (!cfg.pj || !projeto()) cfg.pj = projs[0].id;
+    items = todos.filter(i => i.pj === cfg.pj); vist = await kvGet(chave('vist')) || null; barraProj();
     resize(); sideBtn();
     if (items.length) { fit(); follow = true; sideBtn(); }
     startGps();

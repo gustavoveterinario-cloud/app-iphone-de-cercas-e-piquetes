@@ -39,7 +39,7 @@ Os testes usam Playwright com Chromium e, em `geo.py`, `pyproj`. Rode na raiz:
     python3 testes/geo.py
     node testes/desvio.js && node testes/rabo.js
     mkdir -p testes/saida
-    python3 testes/servidor.py & node testes/bussola.js && node testes/lado.js && node testes/porteira.js && node testes/campo.js && node testes/medidas.js && node testes/volta.js && node testes/padrao.js && node testes/manual.js && node testes/corredor.js && node testes/android.js && node testes/e2e.js $!
+    python3 testes/servidor.py & node testes/bussola.js && node testes/lado.js && node testes/porteira.js && node testes/campo.js && node testes/medidas.js && node testes/volta.js && node testes/padrao.js && node testes/manual.js && node testes/corredor.js && node testes/projetos.js && node testes/android.js && node testes/e2e.js $!
 
 O `e2e.js` derruba o servidor no final, para testar sem internet. Testado em campo num iPhone SE em modo avião (27/12/2026); `campo.js` repete aquele percurso.
 

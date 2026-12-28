@@ -39,6 +39,7 @@
       for (const [k, v] of data) k.startsWith('cg_') ? meta[k] = v : v && extra.push(k + ': ' + v);
       if (extra.length) base.desc = [base.desc, extra.join('\n')].filter(Boolean).join('\n');
       if (meta.cg_tipo) base.kind = meta.cg_tipo;
+      if (meta.cg_projeto) base.pjn = meta.cg_projeto;
       if (meta.cg_ok) try { base.ok = JSON.parse(meta.cg_ok); } catch (e) { /* ignora marcação corrompida */ }
       if (parseFloat(meta.cg_largura_m) > 0) base.larg = parseFloat(meta.cg_largura_m);
       if (meta.cg_rumo && isFinite(meta.cg_rumo)) base.rumo = +meta.cg_rumo;
@@ -58,7 +59,8 @@
     }
     if (all(doc, 'NetworkLink').length) avisos.push('O arquivo contém link de rede (NetworkLink): o conteúdo remoto não foi importado.');
     if (all(doc, 'GroundOverlay').length) avisos.push('Imagens sobrepostas (GroundOverlay) foram ignoradas.');
-    return { items, avisos };
+    const D = all(doc, 'Document')[0];
+    return { items, avisos, nome: D ? txt(D, 'name') : '' };
   }
   function read(u8) {
     if (u8[0] !== 0x50 || u8[1] !== 0x4B) return parseKml(decode(u8));
@@ -66,7 +68,7 @@
     const names = Object.keys(z);
     if (!names.length) throw new Error('Nenhum KML dentro do KMZ');
     const r = { items: [], avisos: [] };
-    for (const k of names) { const p = parseKml(decode(z[k])); r.items.push(...p.items); r.avisos.push(...p.avisos); }
+    for (const k of names) { const p = parseKml(decode(z[k])); r.items.push(...p.items); r.avisos.push(...p.avisos); r.nome = r.nome || p.nome; }
     return r;
   }
 
@@ -78,6 +80,7 @@
       const d = [['cg_tipo', it.kind || '']];
       if (it.type === 'poly') d.push(['cg_area_ha', (Geo.area(it.coords, it.holes) / 1e4).toFixed(4)]);
       if (it.type !== 'point') d.push(['cg_comprimento_m', Geo.length(it.coords, it.type === 'poly').toFixed(1)]);
+      if (it.pjn) d.push(['cg_projeto', it.pjn]);
       if (it.larg) d.push(['cg_largura_m', it.larg]);
       if (it.rumo != null) d.push(['cg_rumo', it.rumo]);
       if (it.ok && Object.keys(it.ok).length) d.push(['cg_ok', JSON.stringify(it.ok)]);

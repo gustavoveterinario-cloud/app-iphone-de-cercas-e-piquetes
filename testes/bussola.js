@@ -3,7 +3,7 @@ const {chromium,devices}=require('playwright');
 const p=await c.newPage();p.on('pageerror',e=>console.log('ERRO',e.message));p.on('dialog',d=>d.accept());
 await p.addInitScript(()=>{window.__s=[];Object.defineProperty(navigator,'canShare',{value:()=>true});Object.defineProperty(navigator,'share',{value:async d=>{__s.push([d.files[0].name,d.files[0].type,d.files[0].size,navigator.userActivation.isActive])}});
  DeviceOrientationEvent.requestPermission=async()=>{window.__ua=navigator.userActivation.isActive;return 'granted'}});
-await p.goto('http://127.0.0.1:8123/');await p.waitForTimeout(500);const B=t=>p.getByRole('button',{name:t}).first().click();await B('Só quero olhar');
+await p.goto('http://127.0.0.1:'+(process.argv[2]||8123)+'/');await p.waitForTimeout(500);const B=t=>p.getByRole('button',{name:t}).first().click();await B('Só quero olhar');
 console.log('declinação',await p.evaluate(()=>Libs.declinacao(-20.45,-54.6)));
 await p.locator('[data-t=ponto]').click();await B('Digitar coordenadas');await p.getByLabel('Coordenadas').fill('-20,45 -54,59 leste');await p.getByLabel('Criar como').selectOption('point');await B('Criar');await B(/^Salvar$/);await p.waitForTimeout(200);
 await B('Ir até o ponto');await p.waitForTimeout(200);
