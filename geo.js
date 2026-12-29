@@ -91,11 +91,11 @@
     }
     return pts.filter((_, i) => keep[i]);
   }
-  function densify(pts, closed, step) {         // amostras a cada ~step metros
+  function densify(pts, closed, step) {         // amostras a cada ~step metros: [lat, lon, lado, metros que representa]
     const out = [], n = closed ? pts.length : pts.length - 1;
     for (let i = 0; i < n; i++) {
-      const a = pts[i], b = pts[(i + 1) % pts.length], k = Math.max(1, Math.round(dist(a, b) / step));
-      for (let j = 0; j < k; j++) { const t = (j + .5) / k; out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+      const a = pts[i], b = pts[(i + 1) % pts.length], d = dist(a, b), k = Math.max(1, Math.round(d / step));
+      for (let j = 0; j < k; j++) { const t = (j + .5) / k; out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, i, d / k]); }
     }
     return out;
   }

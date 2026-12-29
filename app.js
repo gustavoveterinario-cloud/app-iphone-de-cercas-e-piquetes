@@ -59,6 +59,7 @@
   let rec = null;          // {how:'track'|'corners', pts:[[lat,lon,acc,t,off,canto]], gates:[{p,larg}], off, paused}  off: metros até a cerca, + à direita
   let nav = null;          // {id, i, route}
   let vist = null;         // {ids:[...], cover:{id:'0101'}, t0}
+  let repasses = [];       // resultados das voltas encerradas do projeto aberto, o mais novo primeiro (ver resumoVist)
   const view = { lat: -15, lon: -54, s: 0.0002 };   // s = pixels por metro
   let follow = true, first = true;
   const byId = id => items.find(i => i.id === id);
@@ -517,8 +518,8 @@
     } else if (mode === 'nav') navLive();
     else if (mode === 'vist') {
       let tot = 0, ok = 0;
-      for (const id of vist.ids) { const it = byId(id); if (!it) continue; const L = Geo.length(it.coords, it.type === 'poly'), c = vist.cover[id] || '', n = samples(it).length || 1, k = c.split('1').length - 1; tot += L; ok += L * k / n; }
-      put('done', met(ok)); put('left', met(Math.max(0, tot - ok))); put('pc', nf(tot ? ok / tot * 100 : 0, 0) + '%');
+      for (const id of vist.ids) { const it = byId(id); if (!it) continue; const c = cobertura(it, vist.cover[id]); tot += c.L; ok += c.ok; }
+      put('done', met(ok)); put('left', met(Math.max(0, tot - ok))); put('pc', pct(ok, tot));
     }
   }
 
@@ -879,6 +880,16 @@
   /* ---- Repassar cercas ---- */
   const sc = new Map();
   function samples(it) { const k = JSON.stringify(it.coords).length + ':' + it.coords[0] + it.coords[it.coords.length - 1]; let c = sc.get(it.id); if (!c || c.k !== k) sc.set(it.id, c = { k, s: Geo.densify(it.coords, it.type === 'poly', 10) }); return c.s; }
+  // Quanto da cerca foi percorrido e os trechos seguidos que faltaram. Cerca alterada depois de percorrida conta como não percorrida
+  function cobertura(it, c) {
+    const s = samples(it), fecha = it.type === 'poly', n = it.coords.length, runs = []; let L = 0, ok = 0, r = null;
+    if (!c || c.length !== s.length) c = '0'.repeat(s.length);
+    s.forEach((q, i) => { L += q[3]; if (c[i] === '1') { ok += q[3]; r = null; } else { if (!r) runs.push(r = []); r.push(q); } });
+    if (fecha && runs.length > 1 && c[0] === '0' && c[c.length - 1] === '0') runs[0] = runs.pop().concat(runs[0]);   // trecho que passa pelo canto 1
+    return { L, ok, faltas: runs.map(r => ({ m: r.reduce((t, q) => t + q[3], 0), de: r[0][2] + 1, ate: fecha ? (r[r.length - 1][2] + 1) % n + 1 : r[r.length - 1][2] + 2, p: r[r.length >> 1].slice(0, 2) })) };
+  }
+  // 100% só quando não faltou nada
+  const pct = (ok, L) => (L && ok >= L - .01 ? 100 : Math.min(99, Math.round(L ? ok / L * 100 : 0))) + '%';
   let vSave = 0;
   function vistFix(prev) {
     if (fix.acc > cfg.maxAcc) return;
@@ -895,22 +906,83 @@
     if (ch && Date.now() - vSave > 3000) { vSave = Date.now(); kvSet(chave('vist'), vist); }
   }
   function vistSheet() {
-    const l = items.filter(i => i.type === 'poly' || i.type === 'line' && i.kind !== 'Estrada'); if (!l.length) return toast('Cadastre ou importe piquetes e cercas primeiro.');
-    const start = ids => { closeSheet(); vist = { ids, cover: {}, t0: Date.now() }; kvSet(chave('vist'), vist); setMode('vist'); fit(ids.map(byId)); };
+    const l = items.filter(i => i.type === 'poly' || i.type === 'line' && i.kind !== 'Estrada'); if (!l.length) return repasses.length ? repassesSheet() : toast('Cadastre ou importe piquetes e cercas primeiro.');
+    const start = async ids => {
+      if (vist) { if (!confirm('Começar outra volta? A anterior será encerrada e o resultado dela fica guardado.')) return; try { await encerra(); } catch (e) { return; } }
+      closeSheet(); vist = { ids, cover: {}, t0: Date.now() }; kvSet(chave('vist'), vist); setMode('vist'); fit(ids.map(byId));
+    };
     const cks = l.sort(byName).map(it => h('label', { style: 'display:flex;gap:12px;align-items:center;min-height:48px;margin:0;font-size:17px;border-bottom:1px solid var(--line)' }, h('input', { type: 'checkbox', value: it.id, style: 'width:26px;min-height:26px;flex:none' }), `${it.name} (${met(Geo.length(it.coords, it.type === 'poly'))})`));
     const near = fix && l.filter(i => Geo.dist(fix.p, i.coords[0]) < 50000).length;
     sheet('Repassar cercas', [
       h('p', { className: 'note' }, `O app marca o trecho de cerca quando você passa a até ${cfg.cover} m dele. Divisa entre dois piquetes conta nos dois.`),
       vist && h('button', { className: 'opt', onclick: () => { closeSheet(); vist.ids = vist.ids.filter(byId); if (!vist.ids.length) { vist = null; kvSet(chave('vist'), null); return toast('As cercas dessa volta foram excluídas.'); } setMode('vist'); fit(vist.ids.map(byId)); } }, h('b', null, 'Continuar a volta anterior'), h('span', null, 'Começou em ' + new Date(vist.t0).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))),
-      h('button', { className: 'opt', onclick: () => { if (!vist || confirm('Começar do zero? O progresso anterior será apagado.')) start(l.map(i => i.id)); } }, h('b', null, 'Repassar tudo'), h('span', null, `${l.length} piquetes e cercas`)),
+      h('button', { className: 'opt', onclick: () => start(l.map(i => i.id)) }, h('b', null, 'Repassar tudo'), h('span', null, `${l.length} piquetes e cercas`)),
+      repasses.length > 0 && h('button', { className: 'opt', onclick: repassesSheet }, h('b', null, 'Resultados guardados'), h('span', null, `${repasses.length} ${repasses.length === 1 ? 'volta encerrada' : 'voltas encerradas'}. Ver ou enviar.`)),
       near === 0 && h('p', { className: 'alert' }, 'Os itens cadastrados estão a mais de 50 km daqui.'),
       h('h3', null, 'Ou escolha'), cks,
-      h('div', { className: 'row' }, btn('Repassar escolhidos', 'p', () => { const ids = cks.map(c => c.firstChild).filter(c => c.checked).map(c => c.value); if (!ids.length) return toast('Marque pelo menos um.'); if (!vist || confirm('Começar do zero? O progresso anterior será apagado.')) start(ids); }))
+      h('div', { className: 'row' }, btn('Repassar escolhidos', 'p', () => { const ids = cks.map(c => c.firstChild).filter(c => c.checked).map(c => c.value); if (!ids.length) return toast('Marque pelo menos um.'); start(ids); }))
     ]);
   }
-  function endVist() {
-    if (!confirm('Encerrar esta volta? O progresso será apagado; os reparos marcados continuam no Cadastro.')) return;
-    vist = null; kvSet(chave('vist'), null); setMode(null);
+  /* Resultado da volta: cópia do que valia ao encerrar, para continuar certo se a cerca for editada ou excluída.
+     {id, t0, t1, cercas:[{nome, L, ok, faltas:[{m, de, ate, p}]}], reparos:[{nome, desc, p}]}  L, ok, m em metros; de, ate: número do canto */
+  function resumoVist(v) {
+    const cercas = v.ids.map(byId).filter(Boolean).map(it => Object.assign({ nome: it.name }, cobertura(it, v.cover[it.id])));
+    const reparos = items.filter(i => i.type === 'point' && i.kind === 'Reparo na cerca' && i.how !== 'kmz' && i.created >= v.t0).map(i => ({ nome: i.name, desc: i.desc || '', p: i.coords[0].slice(0, 2) }));
+    return cercas.length && (reparos.length || cercas.some(c => c.ok)) ? { id: uid(), t0: v.t0, t1: Date.now(), cercas, reparos } : null;
+  }
+  // Guarda o resultado e apaga o progresso na mesma transação: ou faz os dois ou nenhum
+  async function encerra() {
+    const v = vist, r = resumoVist(v), l = r ? [r, ...repasses] : repasses, volta = mode === 'vist';
+    if (volta) setMode(null);
+    vist = null;
+    try { await tx('kv', 'readwrite', s => { s.put(l, chave('repasses')); s.put(null, chave('vist')); }); } catch (e) { vist = v; if (volta) setMode('vist'); throw e; }
+    repasses = l; return r;
+  }
+  async function endVist() {
+    if (!vist || !confirm('Encerrar esta volta? O resultado fica guardado em Repassar.')) return;
+    let r; try { r = await encerra(); } catch (e) { return; }
+    if (r) repasseSheet(r); else toast('Volta encerrada. Nada foi percorrido, então não há resultado para guardar.');
+  }
+  const hora = t => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), dia = t => new Date(t).toLocaleDateString('pt-BR');
+  const periodo = r => `${dia(r.t0)}, ${hora(r.t0)} às ${dia(r.t1) === dia(r.t0) ? '' : dia(r.t1) + ', '}${hora(r.t1)}`;
+  const soma = (l, k) => l.reduce((t, x) => t + x[k], 0);
+  // Linhas do resultado: [texto, negrito]. A mesma lista vai para a tela e para o WhatsApp
+  function linhas(r) {
+    const o = [], L = soma(r.cercas, 'L'), ok = soma(r.cercas, 'ok'), mapa = p => `https://www.google.com/maps/search/?api=1&query=${p[0].toFixed(6)},${p[1].toFixed(6)}`;
+    o.push(['Repasse das cercas: ' + projeto().nome, 1], [periodo(r)], [`Percorrido: ${met(ok)} de ${met(L)} (${pct(ok, L)})`]);
+    const inteira = c => pct(c.ok, c.L) === '100%';
+    for (const c of r.cercas.slice().sort((a, b) => inteira(a) - inteira(b) || a.nome.localeCompare(b.nome, 'pt-BR', { numeric: true }))) {
+      o.push([''], [`${c.nome}: ${pct(c.ok, c.L)}`, 1]);
+      if (!c.ok) { o.push([`Não foi percorrida (${met(c.L)})`]); continue; }
+      const curtos = c.faltas.filter(f => f.m < 20);
+      for (const f of c.faltas) if (f.m >= 20) o.push([`Faltou ${met(f.m)}, ${f.de === f.ate ? `a partir do canto ${f.de}` : `entre os cantos ${f.de} e ${f.ate}`}`], [mapa(f.p)]);
+      if (curtos.length) o.push([`Faltou ${met(soma(curtos, 'm'))} em ${curtos.length} ${curtos.length === 1 ? 'trecho curto' : 'trechos curtos'}`]);
+    }
+    o.push([''], [r.reparos.length ? `Reparos marcados: ${r.reparos.length}` : 'Nenhum reparo marcado', 1]);
+    r.reparos.forEach((x, i) => o.push([`${i + 1}. ${x.nome}${x.desc ? ': ' + x.desc : ''}`], [mapa(x.p)]));
+    return o;
+  }
+  const textoRepasse = r => linhas(r).map(([t, b]) => b ? `*${t.replace(/\*/g, '').trim()}*` : t).join('\n');
+  const copiaRepasse = async t => { try { await navigator.clipboard.writeText(t); toast('Resultado copiado. Cole na conversa do WhatsApp.'); } catch (e) { prompt('Copie o texto:', t); } };
+  async function enviaRepasse(r) {
+    const text = textoRepasse(r);
+    if (navigator.share) try { return await navigator.share({ text }); } catch (e) { if (e.name === 'AbortError') return; }
+    copiaRepasse(text);
+  }
+  function repasseSheet(r) {
+    sheet('Resultado do repasse', [
+      btn('Enviar resultado', 'p', () => enviaRepasse(r), { style: 'width:100%' }),
+      h('div', { style: 'margin-top:12px;overflow-wrap:anywhere;white-space:pre-line' }, linhas(r).map(([t, b]) => t.startsWith('https:') ? h('a', { href: t, target: '_blank', rel: 'noopener', style: 'display:block;padding:8px 0' }, 'Abrir no Google Maps') : h('div', { style: (b ? 'font-weight:700;' : '') + 'min-height:12px' }, t))),
+      h('div', { className: 'row' }, btn('Copiar texto', '', () => copiaRepasse(textoRepasse(r))), btn('Excluir', 'd', async () => {
+        if (!confirm('Excluir este resultado? Os reparos continuam no Cadastro.')) return;
+        const l = repasses.filter(x => x.id !== r.id); try { await kvSet(chave('repasses'), l); } catch (e) { return; }
+        repasses = l; if (l.length) repassesSheet(); else closeSheet(); toast('Resultado excluído.');
+      }))
+    ]);
+  }
+  function repassesSheet() {
+    sheet('Resultados guardados', repasses.map(r => h('button', { className: 'opt', onclick: () => repasseSheet(r) }, h('b', null, periodo(r)),
+      h('span', null, `${pct(soma(r.cercas, 'ok'), soma(r.cercas, 'L'))} de ${r.cercas.length} ${r.cercas.length === 1 ? 'cerca' : 'cercas'}, ${r.reparos.length} ${r.reparos.length === 1 ? 'reparo' : 'reparos'}`))));
   }
 
   /* ================= Projetos ================= */
@@ -920,7 +992,7 @@
   async function criaProj(nome) { const p = { id: uid(), nome }; projs.push(p); await kvSet('projetos', projs); return p; }
   async function nomeia(p, nome) { p.nome = nome; await kvSet('projetos', projs); barraProj(); }
   async function abreProj(id) {
-    cfg.pj = id; await kvSet('cfg', cfg); items = todos.filter(i => i.pj === id); vist = await kvGet(chave('vist')) || null;
+    cfg.pj = id; await kvSet('cfg', cfg); items = todos.filter(i => i.pj === id); vist = await kvGet(chave('vist')) || null; repasses = await kvGet(chave('repasses')) || [];
     barraProj(); faixaEnvio(false); if (items.length) fit(); else if (fix) center(); else draw();
   }
   function novoProj() {
@@ -947,8 +1019,8 @@
         sheet('Mudar o nome', [field('Nome do projeto', n), h('div', { className: 'row' }, btn('Salvar nome', 'p', async () => { const v = n.value.trim(); if (!v) return toast('Escreva um nome.'); if (projs.some(p => p.id !== cfg.pj && igualNome(p.nome, v))) return toast('Já existe um projeto com esse nome.'); await nomeia(projeto(), v); closeSheet(); }))]);
       }), btn('Excluir projeto', 'd', async () => {
         const p = projeto(), b = await kvGet(chave('backup')), l = items.slice(), f = faltam();
-        if (!confirm(`Excluir o projeto "${p.nome}" e tudo o que há nele (${l.length} ${l.length === 1 ? 'item' : 'itens'})? Não dá para desfazer.\n` + (!l.length ? '' : f.length ? `ATENÇÃO: ainda não foi enviado, ou mudou depois do envio: ${conta(f)}. Isso será perdido.` + (b && !l.some(i => i.env) ? ` (Última exportação na versão antiga do app: ${quando(b)}.)` : '') : 'Tudo já saiu em arquivo, mas o app não sabe se a pessoa recebeu. Confirme com ela antes.'))) return;
-        await tx('items', 'readwrite', s => { l.forEach(i => s.delete(i.id)); }); sai(l); await kvSet(chave('vist'), null); await kvSet(chave('backup'), null);
+        if (!confirm(`Excluir o projeto "${p.nome}" e tudo o que há nele (${l.length} ${l.length === 1 ? 'item' : 'itens'})? Não dá para desfazer.\n` + (repasses.length ? `Vão junto ${repasses.length} ${repasses.length === 1 ? 'resultado' : 'resultados'} de repasse, que não vão no KMZ.\n` : '') + (!l.length ? '' : f.length ? `ATENÇÃO: ainda não foi enviado, ou mudou depois do envio: ${conta(f)}. Isso será perdido.` + (b && !l.some(i => i.env) ? ` (Última exportação na versão antiga do app: ${quando(b)}.)` : '') : 'Tudo já saiu em arquivo, mas o app não sabe se a pessoa recebeu. Confirme com ela antes.'))) return;
+        await tx('items', 'readwrite', s => { l.forEach(i => s.delete(i.id)); }); sai(l); await kvSet(chave('vist'), null); await kvSet(chave('repasses'), null); await kvSet(chave('backup'), null);
         projs = projs.filter(x => x !== p); if (!projs.length) projs.push({ id: uid(), nome: 'Projeto 1' }); await kvSet('projetos', projs);
         await abreProj(projs[0].id); closeSheet(); toast(`${p.nome} excluído. Aberto: ${projeto().nome}.`);
       }))
@@ -1279,7 +1351,7 @@
     if (!projs.length) { projs = [{ id: 'p1', nome: todos.length ? 'Medições anteriores' : 'Projeto 1' }]; kvSet('projetos', projs); }
     todos.forEach(i => { if (!projeto(i.pj)) projs.push({ id: i.pj, nome: nomeLivre('Recuperado') }); });
     rec = await kvGet('rec') || null; if (rec) cfg.pj = rec.pj || 'p1'; if (!cfg.pj || !projeto()) cfg.pj = projs[0].id;
-    items = todos.filter(i => i.pj === cfg.pj); vist = await kvGet(chave('vist')) || null; barraProj();
+    items = todos.filter(i => i.pj === cfg.pj); vist = await kvGet(chave('vist')) || null; repasses = await kvGet(chave('repasses')) || []; barraProj();
     resize(); sideBtn();
     if (items.length) { fit(); follow = true; sideBtn(); }
     startGps();
