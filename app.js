@@ -34,7 +34,7 @@
     return new Promise((ok, no) => {
       const t = db.transaction(store, mode), r = fn(t.objectStore(store));
       t.oncomplete = () => ok(r && r.result); t.onerror = t.onabort = () => no(t.error);
-    }).catch(e => { toast('ERRO AO GRAVAR no aparelho: ' + (e && e.message || e) + '\nExporte o KMZ agora.', 15000); throw e; });
+    }).catch(e => { toast('ERRO AO GRAVAR no aparelho: ' + (e && e.message || e) + '\nEnvie o arquivo agora: Arquivo → Enviar o projeto inteiro.', 15000); throw e; });
   }
   // Todo item gravado leva o projeto aberto no momento
   const poe = (s, i) => { if (!i.pj) i.pj = cfg.pj; return s.put(i); };
@@ -51,7 +51,7 @@
   const entra = (...l) => { items.push(...l); todos.push(...l); };
   const sai = l => { const x = new Set(l); items = items.filter(i => !x.has(i)); todos = todos.filter(i => !x.has(i)); };
   const projeto = id => projs.find(p => p.id === (id || cfg.pj));
-  const chave = (k, id) => (id || cfg.pj) === 'p1' ? k : k + ':' + (id || cfg.pj);     // volta de repasse e data de exportação são de cada projeto
+  const chave = (k, id) => (id || cfg.pj) === 'p1' ? k : k + ':' + (id || cfg.pj);     // volta de repasse é de cada projeto; 'backup' é a data de exportação das versões até a v12
   let fix = null;          // última posição: {p, acc, t, speed, course}
   let heading = null;      // rumo verdadeiro para onde o aparelho aponta
   let compassOn = false;
@@ -62,6 +62,40 @@
   const view = { lat: -15, lon: -54, s: 0.0002 };   // s = pixels por metro
   let follow = true, first = true;
   const byId = id => items.find(i => i.id === id);
+
+  /* ================= Envio =================
+     it.env = { t: quando, h: resumo do conteúdo que foi no arquivo, dl: 1 se o arquivo só foi salvo em Downloads }.
+     Comparar o conteúdo, em vez de marcar cada edição, pega qualquer mudança, venha de que tela vier. */
+  function resumo(it) {
+    const c = l => l.map(p => [Math.round(p[0] * 1e8), Math.round(p[1] * 1e8)]);
+    const s = JSON.stringify([it.type, it.kind || '', it.name, it.desc || '', it.larg || 0, it.rumo == null ? '' : it.rumo, it.ok || {}, c(it.coords), (it.holes || []).map(c)]);
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < s.length; i++) { const k = s.charCodeAt(i); a = Math.imul(a ^ k, 2654435761); b = Math.imul(b ^ k, 1597334677); }
+    return (a >>> 0).toString(36) + '.' + (b >>> 0).toString(36);
+  }
+  const enviado = it => !!it.env && it.env.h === resumo(it);
+  const faltam = () => items.filter(i => !enviado(i));
+  const quando = t => new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  const situacao = it => !it.env ? 'Não enviado' : !enviado(it) ? `Alterado depois do envio de ${quando(it.env.t)}` : it.env.dl ? `Arquivo salvo em ${quando(it.env.t)}` : `Enviado em ${quando(it.env.t)}`;
+  const qtd = (n, um, mais) => `${n} ${n === 1 ? um : mais}`;
+  function conta(l) {
+    const p = l.filter(i => i.type === 'poly' && i.kind === 'Piquete').length, g = l.filter(i => i.kind === 'Porteira').length, o = l.length - p - g;
+    return [p && qtd(p, 'piquete', 'piquetes'), g && qtd(g, 'porteira', 'porteiras'), o && qtd(o, p || g ? 'outro item' : 'item', p || g ? 'outros itens' : 'itens')].filter(Boolean).join(', ');
+  }
+  // Áreas e cercas em que a porteira está. A folga de 3 m aceita a mesma divisa medida duas vezes sem pegar o outro lado do corredor
+  function donos(g) {
+    const l = items.filter(i => i.type !== 'point' && i.kind !== 'Estrada').map(o => ({ o, f: onFence(g.coords[0], o.coords, o.type === 'poly', 15) })).filter(x => x.f), m = Math.min(...l.map(x => x.f.d));
+    return l.filter(x => x.f.d <= m + 3).map(x => x.o);
+  }
+  const porteirasDe = it => it.type === 'point' ? [] : items.filter(i => i.kind === 'Porteira' && i.type === 'point' && donos(i).includes(it));
+  // Faixa acima do menu: aparece ao salvar e fica até enviar ou tocar em Depois
+  let faixa = false;
+  function faixaEnvio(liga) {
+    if (liga != null) faixa = liga;
+    const l = faixa && !mode ? faltam() : []; $('envio').hidden = !l.length; if (!l.length) return;
+    $('envio').replaceChildren(h('p', { className: 'note', style: 'margin:0' }, `Falta enviar: ${conta(l)}.`),
+      h('div', { className: 'row' }, btn('Depois', '', () => faixaEnvio(false)), btn('Enviar', 'p', () => exportar(faltam(), projeto().nome))));
+  }
 
   /* ================= Avisos ================= */
   let toastT;
@@ -428,6 +462,7 @@
       it.kind = kind.value; it.name = name.value.trim() || auto; it.desc = desc.value.trim();
       try { await saveItem(it); } catch (e) { salvo = false; return; }
       if (isNew) entra(it);
+      faixaEnvio(true);
       closeSheet(); draw(); if (done) done(it); else toast(it.name + ' salvo.');
     };
     sheet(title, [
@@ -438,7 +473,7 @@
   }
 
   /* ================= Painel do modo ativo ================= */
-  function setMode(m) { mode = m; $('tabs').hidden = $('proj').hidden = !!m; $('panel').hidden = !m; $('panel').className = ''; if (m) buildPanel(); wake(); draw(); }
+  function setMode(m) { mode = m; $('tabs').hidden = $('proj').hidden = !!m; $('panel').hidden = !m; $('panel').className = ''; if (m) buildPanel(); faixaEnvio(); wake(); draw(); }
   let live = {};
   const stat = (k, l) => h('div', null, live[k] = h('b', null, '–'), h('span', null, l));
   function buildPanel() {
@@ -790,7 +825,7 @@
         const base = { type: t, kind: KINDS[t][0], created: Date.now(), how: 'planta' };
         if (t !== 'point' || c.length === 1) return form(Object.assign({ id: uid(), coords: c, name: t === 'point' ? r.pts[0].name : '' }, base), 'Conferir e salvar', it => { fit([it]); itemSheet(it); });
         const nv = r.pts.map((q, i) => Object.assign({}, base, { id: uid(), name: q.name || 'Ponto ' + (i + 1), coords: [q.p] }));
-        await tx('items', 'readwrite', s => { nv.forEach(i => poe(s, i)); }); entra(...nv); closeSheet(); fit(nv); toast(nv.length + ' pontos criados.');
+        await tx('items', 'readwrite', s => { nv.forEach(i => poe(s, i)); }); entra(...nv); faixaEnvio(true); closeSheet(); fit(nv); toast(nv.length + ' pontos criados.');
       }))
     ]);
   }
@@ -886,7 +921,7 @@
   async function nomeia(p, nome) { p.nome = nome; await kvSet('projetos', projs); barraProj(); }
   async function abreProj(id) {
     cfg.pj = id; await kvSet('cfg', cfg); items = todos.filter(i => i.pj === id); vist = await kvGet(chave('vist')) || null;
-    barraProj(); if (items.length) fit(); else if (fix) center(); else draw();
+    barraProj(); faixaEnvio(false); if (items.length) fit(); else if (fix) center(); else draw();
   }
   function novoProj() {
     let k = 1; while (projs.some(p => igualNome(p.nome, 'Projeto ' + k))) k++;
@@ -911,8 +946,8 @@
         const n = h('input', { value: projeto().nome, autocomplete: 'off' });
         sheet('Mudar o nome', [field('Nome do projeto', n), h('div', { className: 'row' }, btn('Salvar nome', 'p', async () => { const v = n.value.trim(); if (!v) return toast('Escreva um nome.'); if (projs.some(p => p.id !== cfg.pj && igualNome(p.nome, v))) return toast('Já existe um projeto com esse nome.'); await nomeia(projeto(), v); closeSheet(); }))]);
       }), btn('Excluir projeto', 'd', async () => {
-        const p = projeto(), b = await kvGet(chave('backup')), l = items.slice();
-        if (!confirm(`Excluir o projeto "${p.nome}" e tudo o que há nele (${l.length} ${l.length === 1 ? 'item' : 'itens'})? Não dá para desfazer.\n` + (!l.length ? '' : b ? `Última exportação: ${new Date(b).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}. O que mudou depois disso se perde.` : 'ATENÇÃO: ele nunca foi exportado. Tudo será perdido.'))) return;
+        const p = projeto(), b = await kvGet(chave('backup')), l = items.slice(), f = faltam();
+        if (!confirm(`Excluir o projeto "${p.nome}" e tudo o que há nele (${l.length} ${l.length === 1 ? 'item' : 'itens'})? Não dá para desfazer.\n` + (!l.length ? '' : f.length ? `ATENÇÃO: ainda não foi enviado, ou mudou depois do envio: ${conta(f)}. Isso será perdido.` + (b && !l.some(i => i.env) ? ` (Última exportação na versão antiga do app: ${quando(b)}.)` : '') : 'Tudo já saiu em arquivo, mas o app não sabe se a pessoa recebeu. Confirme com ela antes.'))) return;
         await tx('items', 'readwrite', s => { l.forEach(i => s.delete(i.id)); }); sai(l); await kvSet(chave('vist'), null); await kvSet(chave('backup'), null);
         projs = projs.filter(x => x !== p); if (!projs.length) projs.push({ id: uid(), nome: 'Projeto 1' }); await kvSet('projetos', projs);
         await abreProj(projs[0].id); closeSheet(); toast(`${p.nome} excluído. Aberto: ${projeto().nome}.`);
@@ -929,29 +964,31 @@
     const q = h('input', { type: 'search', placeholder: 'Buscar pelo nome', 'aria-label': 'Buscar pelo nome' }), box = h('div');
     const fill = () => box.replaceChildren(...['poly', 'line', 'point'].flatMap(t => {
       const l = items.filter(i => i.type === t && i.name.toLowerCase().includes(q.value.toLowerCase())).sort(byName); if (!l.length) return [];
-      return [h('h3', null, `${TYPE[t]} (${l.length})`), h('ul', { className: 'list' }, l.map(it => h('li', null, h('button', { className: 'main', onclick: () => itemSheet(it) }, h('b', null, it.name), h('span', null, sub(it))), t === 'point' && h('button', { className: 'go', onclick: () => go(it, 0) }, 'Ir'))))];
+      return [h('h3', null, `${TYPE[t]} (${l.length})`), h('ul', { className: 'list' }, l.map(it => h('li', null, h('button', { className: 'main', onclick: () => itemSheet(it) }, h('b', null, it.name), h('span', null, sub(it)), h('span', { className: enviado(it) ? 'env' : 'env nao' }, situacao(it))), t === 'point' && h('button', { className: 'go', onclick: () => go(it, 0) }, 'Ir'))))];
     }));
     q.oninput = fill; fill();
-    sheet('Cadastro', [h('p', { className: 'note' }, `Projeto ${projeto().nome}`), pq.length > 0 && h('p', { className: 'big' }, h('div', null, h('b', null, ha(pq.reduce((s, i) => s + Geo.area(i.coords, i.holes), 0))), h('span', null, `em ${pq.length} piquete(s)`))), q, box]);
+    sheet('Cadastro', [h('p', { className: 'note' }, `Projeto ${projeto().nome}`), pq.length > 0 && h('p', { className: 'big' }, h('div', null, h('b', null, ha(pq.reduce((s, i) => s + Geo.area(i.coords, i.holes), 0))), h('span', null, `em ${pq.length} piquete(s)`))), q, box, items.some(enviado) && btn('Excluir os já enviados', 'd', excluirSheet, { style: 'width:100%;margin-top:16px' })]);
   }
   async function copy(t) { try { await navigator.clipboard.writeText(t); toast('Copiado: ' + (t.length > 60 ? 'todas as coordenadas' : t)); } catch (e) { prompt('Copie o texto:', t); } }
   function itemSheet(it) {
     const accs = it.coords.map(c => c[2]).filter(a => a > 0), acc = accs.length === it.coords.length ? accs.reduce((a, b) => a + b, 0) / accs.length : 0;
     const A = it.type === 'poly' ? Geo.area(it.coords, it.holes) : 0, n = it.coords.length;
-    const reload = async () => { await saveItem(it); draw(); itemSheet(it); };
+    const reload = async () => { await saveItem(it); faixaEnvio(true); draw(); itemSheet(it); };
     const fmtSel = select([['dec', 'Decimal'], ['utm', 'UTM'], ['gms', 'Graus, min, seg']], cfg.fmt);
     fmtSel.onchange = () => { cfg.fmt = fmtSel.value; kvSet('cfg', cfg); drawGps(); itemSheet(it); };
     const okN = Object.keys(it.ok || {}).length, o0 = it.type === 'poly' ? itemOff(it) : null, rb = it.type === 'poly' && (it.how === 'track' || it.how === 'kmz') && !(it.holes || []).length ? Geo.rabo(it.coords) : null;
+    const gs = porteirasDe(it);
     sheet(it.name, [
       it.type === 'poly' && h('p', { className: 'big' }, h('div', null, h('b', null, ha(A)), h('span', null, it.how === 'corners' && acc ? `área (± ${nf(Geo.areaSigma(it.coords, acc / Math.SQRT2) / 1e4, 2)} ha estimado)` : 'área')), h('div', null, h('b', null, met(Geo.length(it.coords, true))), h('span', null, 'perímetro'))),
       it.type === 'line' && h('p', { className: 'big' }, h('div', null, h('b', null, met(Geo.length(it.coords))), h('span', null, 'comprimento'))),
       h('p', { className: 'note' }, [it.kind + (it.larg ? ' de ' + larg(it) : ''), acc && `precisão média do GPS ± ${nf(acc, 1)} m`, it.desvio && `corrigido: ${it.desvio}` + (o0 ? `, você andou ${andou(it.coords, o0)}` : ''), okN && `${okN} de ${n} OK`].filter(Boolean).join(', ')),
+      h('p', { className: 'note' }, situacao(it) + '.'),
       it.desc && h('p', { style: 'white-space:pre-line;overflow-wrap:anywhere' }, it.desc),
       it.type === 'point' ? btn('Ir até o ponto', 'p', () => go(it, 0), { style: 'width:100%' }) : btn(okN && okN < n ? 'Continuar canto a canto' : 'Seguir canto a canto', 'p', () => go(it, 0, true), { style: 'width:100%' }),
       h('div', { className: 'row' }, btn('Ver no mapa', '', () => { closeSheet(); fit([it]); }), btn('Editar', '', () => form(it, 'Editar'))),
-      h('div', { className: 'row' }, btn('Exportar KMZ', '', () => exportar([it], it.name)), btn('Excluir', 'd', async () => {
-        if (!confirm(`Excluir "${it.name}"? Não dá para desfazer.`)) return;
-        await tx('items', 'readwrite', s => s.delete(it.id)); sai([it]); closeSheet(); draw(); toast(it.name + ' excluído.');
+      h('div', { className: 'row' }, btn(gs.length ? `Enviar com ${qtd(gs.length, 'porteira', 'porteiras')}` : 'Enviar', '', () => exportar([it, ...gs], it.name, '', () => itemSheet(it))), btn('Excluir', 'd', async () => {
+        if (!confirm(`Excluir "${it.name}"? Não dá para desfazer.` + (enviado(it) ? '' : it.env ? '\nEle mudou depois do último envio.' : '\nEle ainda não foi enviado.'))) return;
+        await tx('items', 'readwrite', s => s.delete(it.id)); sai([it]); faixaEnvio(); closeSheet(); draw(); toast(it.name + ' excluído.');
       })),
       rb && btn(`Cortar trecho de ida e volta (${met(rb.corte)})`, '', () => {
         if (!confirm(`Retirar do contorno o caminho de ida e volta?\nÁrea: ${ha(A)} → ${ha(Geo.area(rb.coords, it.holes))}\nPerímetro: ${met(Geo.length(it.coords, true))} → ${met(Geo.length(rb.coords, true))}`)) return;
@@ -980,6 +1017,33 @@
       it.coords.length > min && h('div', { className: 'row' }, btn('Remover este canto', 'd', () => { if (!confirm('Remover este canto?')) return; it.coords.splice(i, 1); delete it.ok; reload(); })),
       h('div', { className: 'row' }, btn('Voltar', '', () => itemSheet(it)))
     ]);
+  }
+
+  /* Excluir os já enviados: só entra na lista o que saiu em arquivo e não mudou depois */
+  function excluirSheet() {
+    const l = items.filter(enviado).sort((a, b) => 'poly line point'.indexOf(a.type) - 'poly line point'.indexOf(b.type) || byName(a, b)), fica = faltam().sort(byName);
+    if (!l.length) return toast('Nenhum item deste projeto foi enviado ainda.');
+    const ck = new Map(l.map(it => [it, h('input', { type: 'checkbox', checked: true })])), marcado = it => ck.has(it) && ck.get(it).checked;
+    const dn = new Map(l.filter(i => i.kind === 'Porteira' && i.type === 'point').map(g => [g, donos(g)]));
+    const bt = btn('', 'd p', async () => {
+      const x = l.filter(i => marcado(i) && enviado(i)); if (!x.length) return toast('Marque pelo menos um.');
+      if (!confirm(`Excluir deste aparelho: ${conta(x)}? Não dá para desfazer.\nO app sabe que o arquivo saiu, não que a pessoa recebeu. Você confirmou com ela?`)) return;
+      await tx('items', 'readwrite', s => { x.forEach(i => s.delete(i.id)); }); sai(x); faixaEnvio(); closeSheet(); draw(); toast(`Excluído: ${conta(x)}.` + (items.length ? ` No aparelho: ${conta(items)}.` : ''), 7000);
+    });
+    const pinta = () => { const n = l.filter(marcado).length; bt.textContent = n ? `Excluir ${qtd(n, 'item', 'itens')}` : 'Excluir'; bt.disabled = !n; };
+    // A porteira só sai junto se nenhuma cerca em que ela está continuar no aparelho
+    const segue = g => { ck.get(g).checked = dn.get(g).every(marcado); };
+    dn.forEach((_, g) => segue(g)); pinta();
+    const salvos = l.filter(i => i.env.dl).length;
+    sheet('Excluir os já enviados', [
+      h('p', { className: 'alert' }, 'O app sabe que o arquivo saiu, não que a pessoa recebeu. Confirme com ela antes de excluir.' + (salvos ? ` ${qtd(salvos, 'item foi só salvo', 'itens foram só salvos')} em Downloads: confira se você mandou.` : '')),
+      h('p', { className: 'note' }, 'Ainda vai medir um piquete vizinho? Deixe estes no aparelho: o app aproveita os cantos e a divisa deles.'),
+      l.map(it => h('label', { className: 'ck' }, ck.get(it), h('div', null, h('b', null, it.name), h('span', null, situacao(it))))),
+      [...dn.keys()].some(g => !marcado(g)) && h('p', { className: 'note' }, 'Porteira desmarcada: ela está na cerca de um item que continua no aparelho.'),
+      fica.length > 0 && h('p', { className: 'note' }, `Ficam no aparelho, porque não foram enviados ou mudaram depois: ${fica.slice(0, 12).map(i => i.name).join(', ')}${fica.length > 12 ? ` e mais ${fica.length - 12}` : ''}.`),
+      h('div', { className: 'row fim' }, btn('Cancelar', '', () => closeSheet()), bt)
+    ]);
+    ck.forEach((c, it) => { c.onchange = () => { dn.forEach((o, g) => { if (o.includes(it)) segue(g); }); pinta(); }; });
   }
 
   /* ================= Arquivo ================= */
@@ -1019,25 +1083,36 @@
       op('No projeto aberto', `Junta com ${projeto().nome}.`, () => poePj([cfg.pj]))
     ]);
   };
-  async function exportar(list, name, ext) {
-    if (!list.length) return toast('Não há nada para exportar.');
-    const d = new Date(), stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  // refaz: redesenha a folha de onde o envio partiu, se ela ainda estiver aberta
+  async function exportar(list, name, ext, refaz) {
+    if (!list.length) return toast(items.length ? 'Nada novo para enviar. Para mandar de novo: Arquivo → Enviar o projeto inteiro.' : 'Não há nada para enviar.');
+    const d = new Date(), z = n => String(n).padStart(2, '0'), stamp = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}h${z(d.getMinutes())}`;
     const fn = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\\/:*?"<>|]+/g, '-') + ' ' + stamp + (ext || '.kmz');
     const f = ext === '.kml' ? new File([Kml.build(list, name)], fn, { type: 'application/vnd.google-earth.kml+xml' }) : new File([Kml.kmz(list, name)], fn, { type: 'application/vnd.google-earth.kmz' });
-    const all = list === items ? [cfg.pj] : list.length === todos.length ? projs.map(p => p.id) : [], marca = () => all.forEach(id => kvSet(chave('backup', id), Date.now()));
+    const foi = new Map(list.map(i => [i.id, resumo(i)])), titulo = $('sheetTitle').textContent;      // o conteúdo que está no arquivo, não o de quando a pessoa terminar de escolher
+    const marca = async dl => {
+      const l = todos.filter(i => foi.has(i.id)); l.forEach(i => { i.env = Object.assign({ t: Date.now(), h: foi.get(i.id) }, dl ? { dl: 1 } : null); });
+      await tx('items', 'readwrite', s => { l.forEach(i => poe(s, i)); });
+      for (const id of new Set(l.map(i => i.pj))) await kvSet(chave('backup', id), null);
+      faixaEnvio(); if (refaz && !$('sheet').hidden && $('sheetTitle').textContent === titulo) refaz();
+    };
     try {
-      if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f] }); marca(); return; }
-    } catch (e) { if (e.name === 'AbortError') return; }
-    const a = h('a', { href: URL.createObjectURL(f), download: fn }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); marca();
-    if (ANDROID) toast(`Arquivo "${fn}" salvo em Downloads.\nPara enviar no WhatsApp: clipe → Documento → Downloads.`, 12000);
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f] }); toast(`Arquivo entregue ao app que você escolheu: ${conta(list)}.\nConfirme com a pessoa se chegou.`, 9000); return marca(); }
+    } catch (e) { if (e.name === 'AbortError') return toast('Envio cancelado. Nada foi marcado como enviado.'); }
+    const a = h('a', { href: URL.createObjectURL(f), download: fn }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    toast(`Arquivo "${fn}" salvo em Downloads.\n` + (ANDROID ? 'Para enviar no WhatsApp: clipe → Documento → Downloads.' : 'Falta mandar o arquivo para a pessoa.'), 12000);
+    return marca(true);
   }
   async function fileSheet() {
-    const b = await kvGet(chave('backup')), com = projs.filter(p => todos.some(i => i.pj === p.id)), off = await offlineOk(), F = [['maxAcc', 'Ignorar GPS com precisão pior que (m)', 3, 50], ['minDist', 'Distância entre pontos ao percorrer (m)', 1, 50], ['tol', 'Simplificar o traçado em até (m)', 0, 10], ['avg', 'Tempo parado para marcar canto (s)', 3, 120], ['snap', 'Avisar canto repetido ou vizinho até (m), 0 desliga', 0, 30], ['arrive', 'Avisar chegada a (m)', 1, 50], ['cover', 'Considerar cerca repassada até (m)', 3, 50]];
+    const b = await kvGet(chave('backup')), f = faltam(), com = projs.filter(p => todos.some(i => i.pj === p.id)), off = await offlineOk(), F = [['maxAcc', 'Ignorar GPS com precisão pior que (m)', 3, 50], ['minDist', 'Distância entre pontos ao percorrer (m)', 1, 50], ['tol', 'Simplificar o traçado em até (m)', 0, 10], ['avg', 'Tempo parado para marcar canto (s)', 3, 120], ['snap', 'Avisar canto repetido ou vizinho até (m), 0 desliga', 0, 30], ['arrive', 'Avisar chegada a (m)', 1, 50], ['cover', 'Considerar cerca repassada até (m)', 3, 50]];
     sheet('Arquivo', [
+      h('button', { className: 'opt' + (f.length ? ' p' : ''), onclick: () => exportar(faltam(), projeto().nome, '', fileSheet) }, h('b', null, 'Enviar o que falta'), h('span', null, f.length ? `${conta(f)}. Só os novos ou alterados desde o último envio.` : items.length ? 'Nada novo desde o último envio.' : 'Nada medido neste projeto ainda.')),
+      b && f.length > 0 && !items.some(i => i.env) && h('p', { className: 'note' }, `Você exportou em ${quando(b)}, na versão antiga do app, que não guardava o que foi. Envie mais uma vez para ficar marcado.`),
+      h('button', { className: 'opt', onclick: () => exportar(items, projeto().nome, '', fileSheet) }, h('b', null, 'Enviar o projeto inteiro'), h('span', null, `Projeto ${projeto().nome}, inclusive o que já foi enviado.`)),
+      com.length > 1 && h('button', { className: 'opt', onclick: () => exportar(todos.map(i => Object.assign({}, i, { pjn: projeto(i.pj).nome })), 'Todos os projetos', '', fileSheet) }, h('b', null, 'Enviar todos os projetos'), h('span', null, `Cópia de segurança dos ${com.length} projetos em um arquivo só.`)),
+      items.some(enviado) && h('button', { className: 'opt', onclick: excluirSheet }, h('b', null, 'Excluir os já enviados'), h('span', null, 'Mostra a lista antes. O que não foi enviado fica.')),
       h('button', { className: 'opt', onclick: pick }, h('b', null, 'Importar KMZ ou KML'), h('span', null, IOS ? 'Do app Arquivos, iCloud, WhatsApp salvo em Arquivos' : 'De Downloads, Google Drive ou outra pasta do aparelho')),
-      h('button', { className: 'opt', onclick: () => exportar(items, projeto().nome) }, h('b', null, 'Exportar tudo em KMZ'), h('span', null, `Projeto ${projeto().nome}. ` + (b ? 'Última exportação: ' + new Date(b).toLocaleDateString('pt-BR') : 'Você ainda não exportou. Os dados existem só neste aparelho.'))),
-      h('button', { className: 'opt', onclick: () => exportar(items, projeto().nome, '.kml') }, h('b', null, 'Exportar tudo em KML'), h('span', null, 'Para programas que não abrem KMZ')),
-      com.length > 1 && h('button', { className: 'opt', onclick: () => exportar(todos.map(i => Object.assign({}, i, { pjn: projeto(i.pj).nome })), 'Todos os projetos') }, h('b', null, 'Exportar todos os projetos'), h('span', null, `Cópia de segurança dos ${com.length} projetos em um arquivo só.`)),
+      h('button', { className: 'opt', onclick: () => exportar(items, projeto().nome, '.kml', fileSheet) }, h('b', null, 'Enviar o projeto em KML'), h('span', null, 'Para programas que não abrem KMZ')),
       h('button', { className: 'opt', onclick: () => { location.href = 'manual.html'; } }, h('b', null, 'Manual'), h('span', null, 'Passo a passo com figuras, abre sem internet')),
       h('p', { className: off ? 'note' : 'alert' }, off ? 'App gravado no aparelho: funciona sem internet.' : 'App ainda NÃO gravado para uso sem internet. Abra com internet e espere alguns segundos.'),
       h('h3', null, 'Ajustes'),

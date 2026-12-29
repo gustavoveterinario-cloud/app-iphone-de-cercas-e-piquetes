@@ -19,7 +19,7 @@ await B(/Projeto aberto/);await w(100);await p.screenshot({path:'testes/saida/pr
 // medição interrompida reabre no projeto certo
 await p.locator('[data-t=medir]').click();await B('Marcar os cantos');assert(!await p.locator('#proj').isVisible());await w(300);await p.reload();await w(500);await sai();await B('Terminar');await B('Descartar');await w(150);assert(await p.locator('#proj').isVisible());assert.equal(await nome(),'Medições anteriores');
 // exportar leva só o aberto; todos leva os dois
-const f1=await exporta('Exportar tudo em KMZ'),f2=await exporta('Exportar todos os projetos');assert(/Medi.*anteriores/.test(f1),f1);
+const f1=await exporta('Enviar o projeto inteiro'),f2=await exporta('Enviar todos os projetos');assert(/Medi.*anteriores/.test(f1),f1);
 await importa(f1);assert((await txt('#toast')).includes('1 já existiam'));
 // outro aparelho
 p=await nova();await sai();assert.equal(await nome(),'Projeto 1');await importa(f1);assert.equal(await nome(),'Medições anteriores');T=await db();assert.equal(T.length,1);assert.equal(T[0].name,'Antigo');
@@ -27,7 +27,7 @@ await importa(f2);assert((await txt('#toast')).includes('1 já existiam'),await 
 // arquivo de fora com projeto aberto ocupado: pergunta
 const ext=Buffer.from('<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Fazenda X</name><Placemark><name>P</name><Point><coordinates>-54.6,-20.45</coordinates></Point></Placemark></Document></kml>');
 await importa({name:'x.kml',mimeType:'',buffer:ext});assert.equal(await txt('#sheetTitle'),'Onde colocar o que veio no arquivo?');await p.screenshot({path:'testes/saida/proj-importa.png'});await B('Em um projeto novo');await w(300);assert.equal(await nome(),'Fazenda X');assert.equal((await db()).length,3);
-// excluir apaga só o aberto e avisa que nunca foi exportado
-await B(/Projeto aberto/);await B('Excluir projeto');await w(300);assert(dlg.at(-1).includes('nunca foi exportado'));T=await db();assert.equal(T.length,2);assert(!T.some(i=>i.name==='P'));
+// excluir apaga só o aberto e avisa que ainda não foi enviado
+await B(/Projeto aberto/);await B('Excluir projeto');await w(300);assert(dlg.at(-1).includes('ainda não foi enviado'));T=await db();assert.equal(T.length,2);assert(!T.some(i=>i.name==='P'));
 await p.reload();await w(500);await sai();assert.equal((await db()).length,2);
 assert.deepEqual(errs,[]);console.log('projetos ok');await b.close()})().catch(e=>{console.error(e);process.exit(1)});

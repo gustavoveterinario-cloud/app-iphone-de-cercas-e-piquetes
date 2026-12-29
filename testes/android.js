@@ -10,7 +10,7 @@ await B('Só quero olhar');await p.evaluate(()=>dispatchEvent(new Event('beforei
 await p.locator('[data-t=medir]').click();await B('Digitar coordenadas');await p.getByLabel('Coordenadas').fill('-20.45,-54.6\n-20.45,-54.599\n-20.451,-54.599');await B('Criar');await B(/^Salvar$/);await p.waitForTimeout(300);await B('Fechar');
 await p.evaluate(()=>{Object.defineProperty(navigator,'canShare',{value:()=>true});Object.defineProperty(navigator,'share',{value:async()=>{throw new DOMException('x','NotAllowedError')}})});
 await p.locator('[data-t=arquivo]').click();await p.waitForTimeout(300);assert(!/iPhone|iCloud/.test(await tela()));
-const [d]=await Promise.all([p.waitForEvent('download'),B('Exportar tudo em KMZ')]);assert(/^Projeto 1 .*\.kmz$/.test(d.suggestedFilename()));await p.waitForTimeout(200);assert((await toast()).includes('Downloads'));
+const [d]=await Promise.all([p.waitForEvent('download'),B('Enviar o projeto inteiro')]);assert(/^Projeto 1 .*\.kmz$/.test(d.suggestedFilename()));await p.waitForTimeout(200);assert((await toast()).includes('Downloads'));
 const i=await abre('iPhone 13');assert((await i.locator('#sheetBody').innerText()).includes('Safari'));
 const inst=await abre('Pixel 7',()=>{const m=window.matchMedia;window.matchMedia=q=>q.includes('standalone')?{matches:true}:m(q)});assert(!await inst.locator('#sheet').isVisible());
 assert.deepEqual(errs,[]);console.log('android ok');await b.close()})().catch(e=>{console.error(e);process.exit(1)});

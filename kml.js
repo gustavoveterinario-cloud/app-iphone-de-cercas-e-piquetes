@@ -78,6 +78,7 @@
     const ring = r => `<LinearRing><coordinates>${c(r.concat([r[0]]))}</coordinates></LinearRing>`;
     const pm = it => {
       const d = [['cg_tipo', it.kind || '']];
+      if (it.gid || it.id) d.push(['cg_id', it.gid || it.id]);        // identificação fixa do item, a mesma em todo envio
       if (it.type === 'poly') d.push(['cg_area_ha', (Geo.area(it.coords, it.holes) / 1e4).toFixed(4)]);
       if (it.type !== 'point') d.push(['cg_comprimento_m', Geo.length(it.coords, it.type === 'poly').toFixed(1)]);
       if (it.pjn) d.push(['cg_projeto', it.pjn]);
