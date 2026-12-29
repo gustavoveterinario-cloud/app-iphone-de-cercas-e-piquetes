@@ -1047,41 +1047,121 @@
   }
 
   /* ================= Arquivo ================= */
+  // Identificação fixa do item: vai no KMZ (cg_id) e acompanha o item nos outros aparelhos; o id é só deste aparelho
+  const ident = it => it.gid || it.id;
+  const perto = (a, b) => a.length === b.length && a.every((c, i) => Math.abs(c[0] - b[i][0]) < 1e-7 && Math.abs(c[1] - b[i][1]) < 1e-7);
+  // Mesma geometria, com folga de 1e-7 grau (cerca de 1 cm) para o arredondamento do arquivo
+  const igual = (a, b) => { const p = a.holes || [], q = b.holes || []; return a.type === b.type && perto(a.coords, b.coords) && p.length === q.length && p.every((r, i) => perto(r, q[i])); };
+  const ladoTxt = it => it.how !== 'track' ? 'não registrado' : it.desvio || (it.semLado ? 'não registrado' : 'em cima da cerca');
+  // O que o item do arquivo (i) muda no cadastrado (x). Só conta o que o arquivo informa: KMZ antigo não traz o lado, Google Earth não traz o tipo
+  function difere(i, x) {
+    const n = Kml.parseKml(Kml.build([x], '')).items[0], out = [], t = (k, a, b) => a !== b && out.push(`${k}: ${a || '(vazio)'} → ${b || '(vazio)'}`), mesma = igual(i, x);
+    if (i.name !== 'Sem nome') t('Nome', n.name, i.name);
+    if (i.kind) { t('Tipo', n.kind, i.kind); t('Largura', larg(n), larg(i)); if (n.rumo !== i.rumo && mesma) out.push('Direção da porteira alterada'); }
+    t('Observação', n.desc, i.desc);
+    if (!mesma) out.push(i.type === 'poly' ? `Contorno: ${ha(Geo.area(x.coords, x.holes))} → ${ha(Geo.area(i.coords, i.holes))}` : i.type === 'line' ? `Traçado: ${met(Geo.length(x.coords))} → ${met(Geo.length(i.coords))}` : `Posição: a ${met(Geo.dist(x.coords[0], i.coords[0]))} da atual`);
+    if (i.how === 'track') t('Lado da cerca', ladoTxt(n), ladoTxt(i));
+    if (mesma && Object.keys(i.ok || {}).some(k => !(x.ok || {})[k])) out.push('Traz marcações OK que não estão aqui');
+    return out;
+  }
+  // Separa o que veio no arquivo em novo, repetido e alterado, comparando com ja (itens de um projeto)
+  function compara(nv, ja, cria) {
+    const ids = new Set(nv.map(i => i.gid).filter(Boolean)), par = new Map(), usado = new Set(), r = { v: [], dup: 0, conf: [], liga: [], casou: 0 };
+    const liga = (i, x, df) => { par.set(i, { x, df }); usado.add(x); };
+    for (const i of nv) { const x = ja.find(x => igual(i, x) && !difere(i, x).length); if (x) liga(i, x, []); }
+    for (const i of nv) if (i.gid && !par.has(i)) { const x = ja.find(x => x.type === i.type && ident(x) === i.gid); if (x) liga(i, x, difere(i, x)); }
+    // Sem identificação em comum (KMZ antigo, Google Earth): mesma geometria, ou mesmo nome no mesmo lugar
+    const livre = x => !usado.has(x) && !ids.has(ident(x));
+    const cobre = (i, x) => { if (i.type !== 'poly' || x.type !== 'poly' || !igualNome(i.name, x.name)) return false; try { return Divisa.comum(i, x) > .5 * Math.min(Geo.area(i.coords, i.holes), Geo.area(x.coords, x.holes)); } catch (e) { return false; } };
+    for (const f of [igual, cobre]) for (const i of nv) if (!par.has(i)) { const x = ja.find(x => livre(x) && f(i, x)); if (x) liga(i, x, difere(i, x)); }
+    for (const i of nv) {
+      let p = par.get(i); if (p) r.casou++;
+      else { let x = r.v.find(x => igual(i, x) && !difere(i, x).length); if (!x && i.gid) x = r.v.find(x => x.type === i.type && x.gid === i.gid); if (x) p = { x, df: difere(i, x) }; }   // repetido dentro do próprio arquivo
+      if (!p) r.v.push(cria(i));
+      else if (p.df.length) r.conf.push({ i, x: p.x, df: p.df });
+      else { r.dup++; if (i.gid && i.gid < ident(p.x) && !ids.has(ident(p.x)) && !ja.some(x => ident(x) === i.gid)) r.liga.push({ x: p.x, gid: i.gid }); }
+    }
+    return r;
+  }
+  // Item x com o conteúdo do arquivo. Fica a identificação mais antiga, para os dois aparelhos chegarem à mesma
+  function trocado(x, i) {
+    const n = Object.assign({}, x), mesma = igual(i, x), poe = (k, v) => { if (v == null) delete n[k]; else n[k] = v; }, lado = () => ['off', 'desvio', 'semLado'].forEach(k => poe(k, i[k]));
+    if (i.name !== 'Sem nome') n.name = i.name; n.desc = i.desc;
+    if (i.kind) { n.kind = i.kind; poe('larg', i.larg); poe('rumo', i.rumo); }
+    if (mesma) { if (i.ok) n.ok = Object.assign({}, x.ok, i.ok); if (i.how === 'track') { n.how = 'track'; lado(); } }
+    else { n.coords = i.coords; poe('holes', i.holes && i.holes.length ? i.holes : null); poe('ok', i.ok); n.how = i.how || 'kmz'; lado(); }
+    if (i.gid && i.gid < ident(x)) n.gid = i.gid;
+    return n;
+  }
+  function alterados(conf, segue) {
+    const OP = [['troca', 'Substituir'], ['dois', 'Manter os dois'], ['nao', 'Não trazer']], pinta = [], varios = new Set(conf.map(c => c.x.pj)).size > 1;
+    const grupo = (nome, ve, f) => { const bs = OP.map(([k, t]) => btn(t, '', () => { f(k); pinta.forEach(p => p()); }, { style: 'padding:6px 4px;font-size:16px' })); if (ve) pinta.push(() => bs.forEach((b, j) => { const on = ve() === OP[j][0]; b.className = 'btn' + (on ? ' p' : ''); b.setAttribute('aria-pressed', on); })); return h('div', { className: 'row', role: 'group', 'aria-label': nome, style: 'gap:6px' }, bs); };
+    const blocos = conf.map(c => h('div', { style: 'border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere' }, h('b', null, c.x.name + (varios && projeto(c.x.pj) ? ` (${projeto(c.x.pj).nome})` : '')), c.df.map(t => h('p', { className: 'note', style: 'margin:4px 0;color:var(--ink)' }, t)), grupo(c.x.name, () => c.ac, k => { c.ac = k; })));
+    sheet(conf.length > 1 ? `${conf.length} itens já existem e mudaram` : 'Este item já existe e mudou', [
+      h('p', { className: 'note' }, 'À esquerda da seta, como está neste aparelho. À direita, como veio no arquivo. O arquivo pode ser mais antigo: confira antes de substituir.'),
+      conf.some(c => c.i.type === 'poly') && h('p', { className: 'note' }, 'Manter os dois soma as duas áreas no Cadastro.'),
+      conf.length > 1 && [h('p', { style: 'font-weight:600;margin:10px 0 0' }, 'Marcar todos como'), grupo('Marcar todos', null, k => conf.forEach(c => { c.ac = k; }))],
+      h('div', { style: 'margin-top:14px' }, blocos),
+      h('div', { className: 'row fim' }, btn('Cancelar', '', () => { closeSheet(); toast('Nada foi importado.'); }), btn('Importar', 'p', () => { const i = conf.findIndex(c => !c.ac); if (i >= 0) { blocos[i].scrollIntoView({ block: 'center' }); return toast(`Escolha o que fazer com ${conf[i].x.name}.`); } segue(); }))
+    ].flat());
+    pinta.forEach(p => p());
+  }
   const pick = () => { $('file').value = ''; $('file').click(); };
   $('file').onchange = async e => {
-    const files = [...e.target.files]; const nv = []; let dup = 0; const msg = [];
-    // Mesma geometria, com folga de 1e-7 grau (cerca de 1 cm) para o arredondamento do arquivo
-    const igual = (a, b) => a.type === b.type && a.coords.length === b.coords.length && a.coords.every((c, i) => Math.abs(c[0] - b.coords[i][0]) < 1e-7 && Math.abs(c[1] - b.coords[i][1]) < 1e-7);
+    const files = [...e.target.files], nv = [], msg = [], criar = [];
     let nome = '';
     for (const f of files) try {
       const r = Kml.read(new Uint8Array(await f.arrayBuffer())); msg.push(...r.avisos);
       if (!r.items.length) msg.push(f.name + ': nenhum ponto, linha ou polígono.');
       nome = nome || r.nome || f.name.replace(/\.[^.]*$/, '').replace(/[ _]\d{4}-\d\d-\d\d.*$/, '').replace(/_/g, ' ').trim();
-      for (const i of r.items) nv.push(Object.assign({ kind: KINDS[i.type][0], how: 'kmz' }, i));
+      nv.push(...r.items);
     } catch (err) { msg.push(`${f.name}: ${/zip|EOF|block/i.test(err.message || 'zip') ? 'arquivo corrompido ou não é KMZ/KML' : err.message}`); }
-    const novos = pj => { const ja = todos.filter(i => i.pj === pj), v = []; let d = 0; for (const i of nv) { if (i.pj && i.pj !== pj) continue; if (ja.some(x => igual(x, i)) || v.some(x => igual(x, i))) d++; else v.push(i); } return [v, d]; };
+    const em = pj => compara(nv.filter(i => !i.pj || i.pj === pj), todos.filter(i => i.pj === pj), i => novoItem(i, pj));
+    const novoItem = (i, pj) => Object.assign({ kind: KINDS[i.type][0], how: 'kmz' }, i, { id: uid(), created: Date.now(), pj });
+    const projNovo = nome => { const p = { id: uid(), nome }; criar.push(p); return p; };      // só é gravado junto com os itens: cancelar não deixa projeto vazio
     const poePj = async pjs => {
-      const v = []; for (const pj of pjs) { const [x, d] = novos(pj); dup += d; x.forEach(i => v.push(Object.assign({}, i, { id: uid(), created: Date.now(), pj }))); }
-      if (v.length) { try { await tx('items', 'readwrite', s => { v.forEach(i => poe(s, i)); }); } catch (er) { return; } todos.push(...v); }
-      closeSheet(); if (v.length || pjs[0] !== cfg.pj) { await abreProj(pjs.includes(cfg.pj) ? cfg.pj : pjs[0]); if (pjs.length === 1 && v.length) fit(v); }
-      const c = t => v.filter(i => i.type === t).length;
-      toast([v.length ? `Importado: áreas ${c('poly')}, linhas ${c('line')}, pontos ${c('point')}` + (pjs.length > 1 ? `, em ${pjs.length} projetos.` : '.') : 'Nada novo importado.', dup && `${dup} já existiam e foram ignorados.`, ...msg].filter(Boolean).join('\n'), 9000);
+      const R = pjs.map(em), v = R.flatMap(r => r.v), conf = R.flatMap(r => r.conf), liga = R.flatMap(r => r.liga), dup = R.reduce((t, r) => t + r.dup, 0);
+      const grava = async () => {
+        const muda = new Map(), mexeu = new Set(), n = { troca: 0, dois: 0, nao: 0 };
+        for (const { x, gid } of liga) muda.set(x, Object.assign({}, x, { gid }));
+        for (const c of conf) {
+          n[c.ac]++; const x = muda.get(c.x) || c.x;
+          if (c.ac === 'troca') { if (!igual(c.i, x)) mexeu.add(c.x); muda.set(c.x, trocado(x, c.i)); }
+          else if (c.ac === 'dois') { const k = novoItem(c.i, c.x.pj); delete k.gid; v.push(k); }    // passa a ser outro item
+        }
+        const poeEm = (x, y) => { for (const k in x) if (!(k in y)) delete x[k]; Object.assign(x, y); };
+        for (const x of v) if (muda.has(x)) { poeEm(x, muda.get(x)); muda.delete(x); }                // versões do mesmo item dentro do arquivo
+        if (criar.length) { projs.push(...criar); await kvSet('projetos', projs); }
+        if (v.length || muda.size) { try { await tx('items', 'readwrite', s => { v.concat([...muda.values()]).forEach(i => poe(s, i)); }); } catch (er) { return; } }
+        todos.push(...v); muda.forEach((y, x) => poeEm(x, y));
+        for (const pj of pjs) { const k = chave('vist', pj), w = await kvGet(k), l = [...mexeu].filter(x => x.pj === pj && w && w.cover && w.cover[x.id]); if (l.length) { l.forEach(x => { delete w.cover[x.id]; }); await kvSet(k, w); } }   // contorno novo: o repasse antigo não vale
+        mexeu.forEach(x => sc.delete(x.id));
+        const vis = v.concat(conf.filter(c => c.ac === 'troca' && !v.includes(c.x)).map(c => c.x));
+        closeSheet(); if (vis.length || pjs[0] !== cfg.pj) { await abreProj(pjs.includes(cfg.pj) ? cfg.pj : pjs[0]); if (pjs.length === 1 && vis.length) fit(vis); }
+        const c = t => v.filter(i => i.type === t).length;
+        toast([v.length ? `Importado: áreas ${c('poly')}, linhas ${c('line')}, pontos ${c('point')}` + (pjs.length > 1 ? `, em ${pjs.length} projetos.` : '.') : !n.troca && 'Nada novo importado.', n.troca && `${n.troca} substituído(s) pela versão do arquivo.`, n.nao && `${n.nao} alterado(s) não trazido(s).`, dup && `${dup} já existiam e foram ignorados.`, ...msg].filter(Boolean).join('\n'), 9000);
+      };
+      return conf.length ? alterados(conf, grava) : grava();
     };
     const nomes = [...new Set(nv.map(i => i.pjn).filter(Boolean))];
-    if (nomes.length > 1) {                       // cópia de todos os projetos: cada item volta para o seu
-      const m = {}; for (const n of nomes) m[n] = (projs.find(p => igualNome(p.nome, n)) || await criaProj(n)).id;
+    if (nomes.length > 1) {                       // cópia de todos os projetos: cada item volta para o seu, mesmo que o projeto tenha mudado de nome
+      const m = {}; for (const n of nomes) { const g = new Set(nv.filter(i => i.pjn === n && i.gid).map(i => i.gid)); m[n] = (projs.find(p => igualNome(p.nome, n)) || projs.find(p => !nomes.some(o => igualNome(o, p.nome)) && todos.some(i => i.pj === p.id && g.has(ident(i)))) || projNovo(n)).id; }
       nv.forEach(i => { i.pj = m[i.pjn] || cfg.pj; delete i.pjn; }); return poePj([...new Set(nv.map(i => i.pj))]);
     }
     nv.forEach(i => { delete i.pjn; });
-    if (!nv.length || !novos(cfg.pj)[0].length) return poePj([cfg.pj]);
-    if (!items.length) { if (/^Projeto \d+$/.test(projeto().nome) && nome && !projs.some(p => igualNome(p.nome, nome))) await nomeia(projeto(), nome); return poePj([cfg.pj]); }
-    const outro = projs.find(p => p.id !== cfg.pj && igualNome(p.nome, nome)), livreN = nomeLivre(nome || 'Importado');
-    const op = (t, s2, f, c) => h('button', { className: c || 'opt', onclick: f }, h('b', null, t), h('span', null, s2));
-    sheet('Onde colocar o que veio no arquivo?', [
-      op('Em um projeto novo', `"${livreN}", separado do que já está no mapa.`, async () => poePj([(await criaProj(livreN)).id]), 'opt p'),
-      outro && op(`No projeto ${outro.nome}`, 'Junta com o que já está nele.', () => poePj([outro.id])),
-      op('No projeto aberto', `Junta com ${projeto().nome}.`, () => poePj([cfg.pj]))
-    ]);
+    const aqui = em(cfg.pj); if (!aqui.v.length) return poePj([cfg.pj]);
+    const tem = projs.filter(p => p.id !== cfg.pj).map(p => ({ p, n: em(p.id).casou })).filter(x => x.n).sort((a, b) => b.n - a.n)[0];
+    if (!items.length && !tem) { if (/^Projeto \d+$/.test(projeto().nome) && nome && !projs.some(p => igualNome(p.nome, nome))) await nomeia(projeto(), nome); return poePj([cfg.pj]); }
+    const outro = tem ? tem.p : projs.find(p => p.id !== cfg.pj && igualNome(p.nome, nome)), livreN = nomeLivre(nome || 'Importado');
+    const op = (t, s2, f) => h('button', { className: 'opt', onclick: f }, h('b', null, t), h('span', null, s2)), jaTem = k => ` ${k} ${k > 1 ? 'itens do arquivo já estão' : 'item do arquivo já está'} nele.`;
+    const ops = [
+      op('Em um projeto novo', `"${livreN}", separado do que já está no mapa.`, () => poePj([projNovo(livreN).id])),
+      outro && op(`No projeto ${outro.nome}`, 'Junta com o que já está nele.' + (tem ? jaTem(tem.n) : ''), () => poePj([outro.id])),
+      op('No projeto aberto', `Junta com ${projeto().nome}.` + (aqui.casou ? jaTem(aqui.casou) : ''), () => poePj([cfg.pj]))
+    ];
+    // Sugere primeiro o projeto onde os itens já estão: em outro, a versão corrigida viraria cópia
+    const pri = aqui.casou && !(tem && tem.n > aqui.casou) ? 2 : tem ? 1 : 0; ops.unshift(...ops.splice(pri, 1)); ops[0].className = 'opt p';
+    sheet('Onde colocar o que veio no arquivo?', ops);
   };
   // refaz: redesenha a folha de onde o envio partiu, se ela ainda estiver aberta
   async function exportar(list, name, ext, refaz) {
