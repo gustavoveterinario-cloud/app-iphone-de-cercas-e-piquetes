@@ -27,6 +27,7 @@ Ao mudar um arquivo, troque `VERSAO` em `sw.js`. Os dados cadastrados são manti
 - GPS de celular: erro típico de 3 a 5 m a céu aberto. Não serve para georreferenciamento nem divisa legal.
 - Com a tela apagada ou outro app aberto, o aparelho corta o GPS do app.
 - Apagar o ícone apaga os dados. Exporte o KMZ com frequência.
+- O resultado do repasse fica só no aparelho e não vai no KMZ. Envie como texto ao encerrar a volta.
 
 ## Arquivos
 `geo.js` cálculos (WGS84, UTM), `divisa.js` corredor e sobreposição entre vizinhos, `kml.js` KML/KMZ, `app.js` telas, `sw.js` uso offline, `libs.js` fflate, polygon-clipping, splaytree (MIT), robust-predicates (domínio público) e geomagnetism/WMM2025 (Apache 2.0).
@@ -39,7 +40,7 @@ Os testes usam Playwright com Chromium e, em `geo.py`, `pyproj`. Rode na raiz:
     python3 testes/geo.py
     node testes/desvio.js && node testes/rabo.js
     mkdir -p testes/saida
-    python3 testes/servidor.py & node testes/bussola.js && node testes/lado.js && node testes/porteira.js && node testes/campo.js && node testes/medidas.js && node testes/volta.js && node testes/padrao.js && node testes/manual.js && node testes/corredor.js && node testes/projetos.js && node testes/android.js && node testes/e2e.js $!
+    python3 testes/servidor.py & node testes/bussola.js && node testes/lado.js && node testes/porteira.js && node testes/campo.js && node testes/medidas.js && node testes/volta.js && node testes/padrao.js && node testes/manual.js && node testes/corredor.js && node testes/projetos.js && node testes/repasse.js && node testes/android.js && node testes/e2e.js $!
 
 O `e2e.js` derruba o servidor no final, para testar sem internet. Testado em campo num iPhone SE em modo avião (27/12/2026); `campo.js` repete aquele percurso.
 
