@@ -4,6 +4,7 @@ const {chromium,devices}=require('playwright'),assert=require('assert');const G=
 const p=await c.newPage(),errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('dialog',d=>d.accept());
 const pos=async(x,y)=>{const q=L.ll([x,y]);await c.setGeolocation({latitude:q[0],longitude:q[1],accuracy:4});await p.waitForTimeout(25)};
 const B=t=>p.getByRole('button',{name:t}).first().click(),shot=n=>p.screenshot({path:`testes/saida/lado-${n}.png`}),txt=s=>p.locator(s).innerText();
+await p.addInitScript(()=>{const n=Date.now,z=n();Date.now=()=>z+(n()-z)*100});     // relógio 100x: passos simulados em ritmo de gente, senão o filtro de salto do GPS descarta
 await p.goto('http://127.0.0.1:'+(process.argv[2]||8123)+'/');await p.waitForTimeout(500);await B('Só quero olhar');
 await pos(2,2);await p.locator('[data-t=medir]').click();await B('Percorrer a cerca');await B('Esquerda');await p.getByLabel('Distância média').fill('2,0');await shot(1);await B('Começar a percorrer');
 const V=[[2,2],[298,2],[298,198],[2,198],[2,6]];for(let i=1;i<V.length;i++)for(let k=1;k<=20;k++)await pos(V[i-1][0]+(V[i][0]-V[i-1][0])*k/20,V[i-1][1]+(V[i][1]-V[i-1][1])*k/20);

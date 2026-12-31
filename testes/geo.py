@@ -10,3 +10,4 @@ for c in d['cs']:
   z=g.inv(p[0][1],p[0][0],p[1][1],p[1][0])[0]%360;x=abs(z-c['b']);mb=max(mb,min(x,360-x))
 print('erro rel area',ma,'perim',ml,'UTM m',mu,'rumo graus',mb)
 for s,r in d['L']:print(s,'=>',r)
+assert ma<1e-4 and ml<1e-4 and mu<.01 and mb<.01,'cálculo fora da tolerância'

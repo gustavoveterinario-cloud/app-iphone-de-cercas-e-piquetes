@@ -198,25 +198,31 @@
   const spread = got => { const m = mean(got); return Math.sqrt(got.reduce((t, f) => t + Math.pow(Geo.dist(m, f.p), 2), 0) / got.length); };
   function average(title, done) {
     if (!fresh()) return toast('Sem sinal de GPS agora. Vá para céu aberto e espere.');
-    const all = [], t0 = Date.now(), good = () => all.filter(f => f.acc <= cfg.maxAcc);
+    const all = [], antes = fix, t0 = Date.now(), good = () => all.filter(f => f.acc <= cfg.maxAcc);
     const bar = h('progress', { max: cfg.avg, value: 0 }), info = h('p', { className: 'note' }), weak = h('div', { hidden: true });
-    const anyway = btn('', 'p', () => finish(all), { style: 'width:100%' });
-    weak.append(h('p', { className: 'alert' }, `Sinal mais fraco que o seu limite de ${cfg.maxAcc} m. Continuo tentando: assim que melhorar, marco sozinho.`),
+    const anyway = btn('', 'p', () => finish(all.length ? all : [antes]), { style: 'width:100%' });
+    const aviso = h('p', { className: 'alert' });
+    weak.append(aviso,
       h('p', { className: 'note' }, 'Ajuda: segurar o celular na palma, tela para o céu, longe do corpo, de parede e de árvore.'), anyway);
+    info.textContent = 'Fique parado sobre o ponto. Esperando leitura nova do GPS.';
     const show = () => { const m = Math.round(all.reduce((t, f) => t + f.acc, 0) / all.length); info.textContent = `Fique parado sobre o ponto. ${all.length} leitura(s), precisão ± ${Math.round(all[all.length - 1].acc)} m` + (all.length > 2 ? `, variando ${nf(spread(all), 1)} m entre si.` : '.'); anyway.textContent = `Marcar assim mesmo (± ${m} m)`; };
-    let fin = false;
+    let fin = false, vazio = false;
     const l = f => { all.push(f); if (all.length > 90) all.shift(); show(); if (!weak.hidden && good().length >= 3) finish(good()); };
     const stop = () => { fin = true; listeners.delete(l); clearInterval(iv); };
     const finish = got => { if (fin) return; stop(); beep(1); closeSheet(); done(mean(got)); };
     const iv = setInterval(() => {
       const s = (Date.now() - t0) / 1000; bar.value = s;
+      if (vazio && good().length && Date.now() - good()[0].t > 3000) return finish(good());      // aparelho que manda poucas leituras parado
       if (s < cfg.avg || fin || !weak.hidden) return;
       const g = good();
       if (g.length >= 3 || g.length && g.length * 2 >= all.length) return finish(g);
+      aviso.textContent = all.length ? `Sinal mais fraco que o seu limite de ${cfg.maxAcc} m. Continuo tentando: assim que melhorar, marco sozinho.` : 'O GPS não mandou nenhuma leitura nova. Continuo tentando: assim que voltar, marco sozinho.';
+      vazio = !all.length;
+      if (vazio) anyway.textContent = `Usar a posição de antes do toque (± ${Math.round(antes.acc)} m)`;
       weak.hidden = false; beep(2, 440);
     }, 200);
     sheet(title, [info, bar, weak, h('div', { className: 'row' }, btn('Cancelar', '', () => closeSheet()))], stop);
-    listeners.add(l); l(fix);
+    listeners.add(l);      // só leituras depois do toque: a anterior pode ser de quando a pessoa ainda andava
   }
   // Oferece reaproveitar um canto já cadastrado, para piquetes vizinhos compartilharem a mesma divisa
   function snap(p, done, skipId) {
@@ -678,13 +684,19 @@
     if (fix.acc > cfg.maxAcc) { badT = badT || fix.t; if (!badOn && fix.t - badT > 5000) { badOn = true; beep(3, 440); toast(mode === 'rec' ? 'Sinal fraco: o trajeto parou de ser gravado. Se a cerca é reta, pode seguir, pois o trecho vira linha reta. Se tem curva, espere aqui.' : 'Sinal fraco: a cerca não está sendo marcada como repassada.', 9000); } }
     else { if (badOn) { beep(1, 1300); toast('Sinal voltou. Gravando de novo.', 3000); } badT = 0; badOn = false; }
   }
+  /* Salto falso do GPS: compara com a última leitura boa, não com o último ponto gravado, que pode ter vários segundos e esconder o salto.
+     Leitura recusada não vira referência: se a posição nova persistir, o tempo que passa faz ela ser aceita. */
+  const VMAX = 15;         // m/s (54 km/h)
+  let boa = null;          // última leitura aceita ao percorrer: {p, t}
   function recFix() {
     if (rec.how !== 'track' || rec.paused || fix.acc > cfg.maxAcc) return;
     const l = rec.pts[rec.pts.length - 1], q = [fix.p[0], fix.p[1], Math.round(fix.acc * 10) / 10, fix.t, rec.off || 0];
-    if (l) { const d = Geo.dist(l, q), dt = (q[3] - l[3]) / 1000; if (d < cfg.minDist || d / Math.max(.5, dt) > 50) return; }
+    if (boa && Geo.dist(boa.p, fix.p) / Math.max(.5, (fix.t - boa.t) / 1000) > VMAX) return;
+    boa = { p: fix.p, t: fix.t };
+    if (l && Geo.dist(l, q) < cfg.minDist) return;
     rec.pts.push(q); saveRec();
   }
-  function startRec(how, off, corr) { closeSheet(); if (!fix) return toast('Espere o GPS achar a posição.'); rec = { how, pts: [], off: off || 0, paused: false, t0: Date.now(), pj: cfg.pj }; if (corr) rec.corr = corr; follow = true; saveRec(); setMode('rec'); if (how === 'track') { recFix(); livePanel(); } center(); }
+  function startRec(how, off, corr) { closeSheet(); if (!fix) return toast('Espere o GPS achar a posição.'); boa = null; rec = { how, pts: [], off: off || 0, paused: false, t0: Date.now(), pj: cfg.pj }; if (corr) rec.corr = corr; follow = true; saveRec(); setMode('rec'); if (how === 'track') { recFix(); livePanel(); } center(); }
   const dropRec = () => { rec = null; kvSet('rec', null); setMode(null); };
   function finishRec(direto) {
     if (rec.corr) return finishCorr();

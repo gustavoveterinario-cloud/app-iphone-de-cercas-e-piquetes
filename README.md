@@ -23,6 +23,10 @@ O Chrome pode não abrir a lista de compartilhamento para KMZ. Nesse caso o arqu
 ## Atualizar o programa
 Ao mudar um arquivo, troque `VERSAO` em `sw.js`. Os dados cadastrados são mantidos.
 
+## Filtros do GPS
+- Ao percorrer, leitura que exigiria mais de 54 km/h desde a última leitura boa é salto falso e fica de fora. Desvio que dura vários segundos ainda pode passar.
+- No canto, só entram leituras feitas depois do toque no botão.
+
 ## Limites
 - GPS de celular: erro típico de 3 a 5 m a céu aberto. Não serve para georreferenciamento nem divisa legal.
 - Com a tela apagada ou outro app aberto, o aparelho corta o GPS do app.
@@ -42,12 +46,12 @@ Cada item guarda em `env` a data do último envio e um resumo do conteúdo que s
 ## Desenvolvimento
 `manual.html` é o manual do usuário; `ferramentas/telas.js` refaz as figuras dele.
 
-Os testes usam Playwright com Chromium e, em `geo.py`, `pyproj`. Rode na raiz:
+Os testes usam Playwright com Chromium e, em `geo.py`, `pyproj`. Rode tudo com:
 
-    python3 testes/geo.py
-    node testes/desvio.js && node testes/rabo.js
-    mkdir -p testes/saida
-    python3 testes/servidor.py & node testes/bussola.js && node testes/lado.js && node testes/porteira.js && node testes/campo.js && node testes/medidas.js && node testes/volta.js && node testes/padrao.js && node testes/manual.js && node testes/corredor.js && node testes/projetos.js && node testes/enviar.js && node testes/importar.js && node testes/repasse.js && node testes/android.js && node testes/e2e.js $!
+    pip install pyproj && npm i --no-save playwright@1.63.0 && npx playwright install chromium
+    sh testes/todos.sh
+
+O GitHub roda o mesmo roteiro em todo pull request e a cada mudança na `main` (`.github/workflows/testes.yml`). A publicação no Pages não espera o resultado: mude por pull request e só junte com os testes verdes.
 
 O `e2e.js` derruba o servidor no final, para testar sem internet. Testado em campo num iPhone SE em modo avião (27/12/2026); `campo.js` repete aquele percurso.
 
