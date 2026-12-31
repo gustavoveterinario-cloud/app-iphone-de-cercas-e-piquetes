@@ -2,7 +2,8 @@
 const {chromium,devices}=require('playwright'),assert=require('assert');const G=require('../geo.js'),L=G.local(-20.45,-54.6);const PORTA=process.argv[2]||8123;
 (async()=>{const b=await chromium.launch(),c=await b.newContext({...devices['iPhone SE'],viewport:{width:375,height:667},permissions:['geolocation'],geolocation:{latitude:-20.45,longitude:-54.6,accuracy:4}}),p=await c.newPage(),errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('dialog',d=>d.accept());p.setDefaultTimeout(6000);
 const w=t=>p.waitForTimeout(t),B=t=>p.getByRole('button',{name:t}).first().click(),txt=s=>p.locator(s).innerText(),shot=n=>p.screenshot({path:`testes/saida/corr-${n}.png`}),perto=(a,e,t,m)=>assert(Math.abs(a-e)<=t,`${m}: ${a} esperado ${e}`);
-const pos=async(x,y)=>{const q=L.ll([x,y]);await c.setGeolocation({latitude:q[0],longitude:q[1],accuracy:4});await w(120)};
+let U0;const pos=async(x,y)=>{const q=L.ll([x,y]);await c.setGeolocation(U0={latitude:q[0],longitude:q[1],accuracy:4});await w(120)};
+const gps=setInterval(()=>U0&&c.setGeolocation(U0).catch(()=>{}),150);gps.unref();     // GPS real manda leitura também parado
 const kv=(k,v)=>p.evaluate(([k,v])=>new Promise(o=>{const r=indexedDB.open('cercas');r.onsuccess=()=>{const t=r.result.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=o}}),[k,v]);
 const itens=()=>p.evaluate(()=>new Promise(k=>{const r=indexedDB.open('cercas');r.onsuccess=()=>{const q=r.result.transaction('items').objectStore('items').getAll();q.onsuccess=()=>k(q.result)}})),it=async n=>(await itens()).find(i=>i.name===n),A=i=>G.area(i.coords,i.holes);
 const medir=async t=>{await p.locator('[data-t=medir]').click();await B(t)};

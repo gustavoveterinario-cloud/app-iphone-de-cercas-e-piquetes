@@ -2,8 +2,10 @@ const {chromium,devices}=require('playwright');const fs=require('fs');const asse
 const G=require('../geo.js');const L=G.local(-20.45,-54.6);const at=(x,y)=>L.ll([x,y]);
 (async()=>{const b=await chromium.launch();const c=await b.newContext({...devices['iPhone 13'],permissions:['geolocation','clipboard-read','clipboard-write'],geolocation:{latitude:-20.45,longitude:-54.6,accuracy:4},acceptDownloads:true});
 let p=await c.newPage();const errs=[];const hook=p=>{p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>m.type()=='error'&&errs.push(m.text()));p.on('dialog',d=>d.accept())};hook(p);
-const pos=async(x,y,acc=4)=>{const q=at(x,y);await c.setGeolocation({latitude:q[0],longitude:q[1],accuracy:acc});await p.waitForTimeout(20)};
+let U0;const pos=async(x,y,acc=4)=>{const q=at(x,y);await c.setGeolocation(U0={latitude:q[0],longitude:q[1],accuracy:acc});await p.waitForTimeout(20)};
+const gps=setInterval(()=>U0&&c.setGeolocation(U0).catch(()=>{}),150);gps.unref();     // GPS real manda leitura também parado
 const shot=n=>p.screenshot({path:`testes/saida/${n}.png`});const T=t=>p.locator(`#tabs [data-t=${t}]`).click();const B=t=>p.getByRole('button',{name:t}).first().click();
+await p.addInitScript(()=>{const n=Date.now;let r=n(),v=r,k=1;Date.now=()=>v+(n()-r)*k;window.ritmo=x=>{v=Date.now();r=n();k=x}});     // relógio acelerado só ao percorrer
 await p.goto('http://127.0.0.1:8123/');await p.waitForTimeout(800);await shot('01-instalar');await B('Só quero olhar');
 // cantos 300x400 = 12 ha, média reduzida p/ 3 s
 await T('arquivo');const av=p.getByLabel('Tempo parado');await av.fill('3');await av.blur();await shot('02-arquivo');await B('Fechar');
@@ -12,7 +14,7 @@ for(const [x,y] of [[0,0],[300,0],[300,400],[0,400]]){await pos(x,y);await B('Ma
 await shot('04-cantos');await B('Terminar');await B('Salvar como piquete');await p.waitForTimeout(100);await shot('05-form');await B(/^Salvar$/);await p.waitForTimeout(300);await shot('06-mapa');
 // percorrer vizinho 200x400 = 8 ha com ruído, recarrega no meio
 await pos(300,0);await T('medir');await B('Percorrer a cerca');await B('Em cima');await B('Começar a percorrer');
-const walk=async(a,b,n)=>{for(let i=1;i<=n;i++)await pos(a[0]+(b[0]-a[0])*i/n+(Math.random()-.5)*2,a[1]+(b[1]-a[1])*i/n+(Math.random()-.5)*2)};
+const walk=async(a,b,n)=>{await p.evaluate(()=>ritmo(100));for(let i=1;i<=n;i++)await pos(a[0]+(b[0]-a[0])*i/n+(Math.random()-.5)*2,a[1]+(b[1]-a[1])*i/n+(Math.random()-.5)*2);await p.evaluate(()=>ritmo(1))};
 await walk([300,0],[500,0],20);await pos(900,900,60);await walk([500,0],[500,400],30);
 await p.reload();await p.waitForTimeout(700);if(await p.getByRole('button',{name:'Só quero olhar'}).isVisible())await B('Só quero olhar');
 await shot('07-recuperado');await B('Continuar');await walk([500,400],[300,400],20);await walk([300,400],[300,8],30);
@@ -37,4 +39,4 @@ await p.setInputFiles('#file',{name:'ruim.kmz',mimeType:'',buffer:Buffer.from('P
 // offline
 await p.waitForTimeout(500);process.kill(+process.argv[2]);await c.setOffline(true);await p.waitForTimeout(300);await p.close();p=await c.newPage();hook(p);await p.goto('http://127.0.0.1:8123/');await p.waitForTimeout(800);if(await p.getByRole('button',{name:'Só quero olhar'}).isVisible())await B('Só quero olhar');
 await T('lista');console.log('OFFLINE lista:',(await p.locator('#sheetBody').innerText()).replace(/\n/g,' | '));await B('Fechar');await T('arquivo');await p.waitForTimeout(600);console.log(await p.locator('#sheetBody').innerText().then(t=>t.match(/App .*internet.*/)[0]));await shot('17-offline');
-console.log('ERROS',errs);await b.close()})().catch(e=>{console.error(e);process.exit(1)});
+console.log('ERROS',errs);await b.close();if(errs.length)process.exit(1)})().catch(e=>{console.error(e);process.exit(1)});

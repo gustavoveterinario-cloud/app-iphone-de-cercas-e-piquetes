@@ -5,6 +5,7 @@ const B=t=>p.getByRole('button',{name:t}).first().click(),w=t=>p.waitForTimeout(
 const pos=async(x,y)=>{const q=L.ll([x+Math.random()-.5,y+Math.random()-.5]);await c.setGeolocation({latitude:q[0],longitude:q[1],accuracy:4});await w(18)};
 const anda=async V=>{for(let i=1;i<V.length;i++){const n=Math.ceil(Math.hypot(V[i][0]-V[i-1][0],V[i][1]-V[i-1][1])/7);for(let k=1;k<=n;k++)await pos(V[i-1][0]+(V[i][0]-V[i-1][0])*k/n,V[i-1][1]+(V[i][1]-V[i-1][1])*k/n)}};
 const itens=()=>p.evaluate(()=>new Promise(k=>{const r=indexedDB.open('cercas');r.onsuccess=()=>{const q=r.result.transaction('items').objectStore('items').getAll();q.onsuccess=()=>k(q.result)}}));
+await p.addInitScript(()=>{const n=Date.now,z=n();Date.now=()=>z+(n()-z)*100});     // relógio 100x: passos simulados em ritmo de gente, senão o filtro de salto do GPS descarta
 await p.goto('http://127.0.0.1:'+(process.argv[2]||8123)+'/');await w(500);await B('Só quero olhar');
 const inicia=async lado=>{await p.locator('[data-t=medir]').click();await B('Percorrer a cerca');if(lado==='Esquerda'){await B('Começar a percorrer');assert((await txt('#toast')).includes('Escolha primeiro'))}await B(lado);await B('Começar a percorrer')};
 // quadra 110 x 55 vista de fora, a 2 m; chega de 70 m a leste e volta para lá. Anti-horário: quadra à esquerda
