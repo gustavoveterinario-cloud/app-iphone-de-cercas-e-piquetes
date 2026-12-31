@@ -34,7 +34,7 @@ table{width:100%;border-collapse:collapse;font-size:17px}td,th{text-align:left;v
 <p>O app mede piquetes, marca porteiras e mostra qual cerca já foi repassada. Funciona no campo, sem internet.</p>
 <a class="b" href="index.html">Abrir o app</a>
 <nav aria-label="Assuntos">
-<a href="#instalar">1. Instalar</a><a href="#antes">2. Antes de sair para o campo</a><a href="#novo">Começar um pasto novo</a><a href="#cantos">3. Medir piquete de cerca reta</a><a href="#corredor">Pasto com manga e corredor</a><a href="#percorrer">4. Medir cerca com curva</a><a href="#repassar">5. Repassar as cercas</a><a href="#ir">6. Ir até um ponto</a><a href="#mandar">7. Mandar o arquivo no fim do dia</a><a href="#problemas">8. Se der problema</a>
+<a href="#instalar">1. Instalar</a><a href="#antes">2. Antes de sair para o campo</a><a href="#novo">Começar um pasto novo</a><a href="#cantos">3. Medir piquete de cerca reta</a><a href="#corredor">Pasto com manga e corredor</a><a href="#percorrer">4. Medir cerca com curva</a><a href="#repassar">5. Repassar as cercas</a><a href="#ir">6. Ir até um ponto</a><a href="#mandar">7. Enviar o que foi medido</a><a href="#excluir">Excluir o que já foi enviado</a><a href="#problemas">8. Se der problema</a>
 </nav>
 
 <h2 id="instalar">1. Instalar</h2>
@@ -80,16 +80,26 @@ table{width:100%;border-collapse:collapse;font-size:17px}td,th{text-align:left;v
 
 <h2 id="repassar">5. Repassar as cercas</h2>
 <p>Serve para cercas que já estão no app.</p>
-<ol><li>Toque em <b>Repassar</b> e escolha o que vai olhar.</li><li>Ande junto da cerca. O <b>laranja</b> é o que falta e o <b>azul</b> é o que você já passou.</li><li>Achou arame rebentado ou palanque ruim? Pare ao lado, toque em <b>Marcar reparo</b> e escreva o que precisa.</li><li>Vai parar e voltar depois? Toque em <b>Pausar e sair</b>.</li></ol>
+<ol><li>Toque em <b>Repassar</b> e escolha o que vai olhar.</li><li>Ande junto da cerca. O <b>laranja</b> é o que falta e o <b>azul</b> é o que você já passou.</li><li>Achou arame rebentado ou palanque ruim? Pare ao lado, toque em <b>Marcar reparo</b> e escreva o que precisa.</li><li>Vai parar e voltar depois? Toque em <b>Pausar e sair</b>.</li><li>Acabou? Toque em <b>Encerrar</b>. O app guarda o resultado: a data, quanto de cada cerca você percorreu, os trechos que faltaram e os reparos marcados.</li><li>Toque em <b>Enviar resultado</b> e escolha o WhatsApp e a pessoa. Vai como mensagem de texto, com o link do lugar de cada trecho que faltou e de cada reparo.</li></ol>
+<p>Sem internet o resultado fica guardado do mesmo jeito. Para ver ou mandar depois, toque em <b>Repassar</b> e em <b>Resultados guardados</b>. O arquivo KMZ não leva esses resultados: mande cada um pelo WhatsApp.</p>
 <figure><img src="manual/repassar.jpg" width="750" height="1334" loading="lazy" alt="Mapa com parte da cerca em azul, já repassada, e parte em laranja, que falta"><figcaption>Azul já passou, laranja falta</figcaption></figure>
 
 <h2 id="ir">6. Ir até um ponto</h2>
 <ol><li>Toque em <b>Cadastro</b> e escolha o ponto ou o piquete.</li><li>Toque em <b>Ir até o ponto</b> ou, no piquete, em <b>Seguir canto a canto</b>.</li><li>Siga a seta e a distância. Quando chegar, toque em <b>Ponto OK</b>.</li></ol>
 
-<h2 id="mandar">7. Mandar o arquivo no fim do dia</h2>
-<ol><li>Confira no alto do mapa se o projeto aberto é o pasto que você quer mandar.</li><li>Toque em <b>Arquivo</b> e em <b>Exportar tudo em KMZ</b>. Vai só o projeto aberto.</li><li>No iPhone, escolha o WhatsApp e a pessoa que vai receber.</li><li>No Android, se a lista não abrir, o arquivo fica em <b>Downloads</b>. Mande pelo WhatsApp como <b>documento</b>.</li></ol>
+<h2 id="mandar">7. Enviar o que foi medido</h2>
+<ol><li>Depois de salvar, aparece embaixo do mapa o que falta enviar. Toque em <b>Enviar</b>. Se ainda vai medir mais, toque em <b>Depois</b> e mande tudo junto no fim do dia.</li><li>No iPhone, escolha o WhatsApp e a pessoa que vai receber.</li><li>No Android, se a lista não abrir, o arquivo fica em <b>Downloads</b>. Mande pelo WhatsApp como <b>documento</b>.</li><li>Pergunte à pessoa se o arquivo chegou. O app não tem como saber.</li></ol>
+<p>Para enviar mais tarde, confira no alto do mapa se o projeto aberto é o pasto certo, toque em <b>Arquivo</b> e escolha:</p>
+<ul><li><b>Enviar o que falta</b>: só o que é novo ou mudou desde o último envio.</li><li><b>Enviar o projeto inteiro</b>: tudo, até o que já foi. Use se a pessoa perdeu o arquivo ou se vai mandar para outra pessoa.</li></ul>
+<p>Para mandar um piquete só, toque em <b>Cadastro</b>, escolha o piquete e toque em <b>Enviar</b>. As porteiras dele vão junto.</p>
+<p>No <b>Cadastro</b>, cada item mostra se já foi enviado e quando. Se você mudar um item depois, ele volta para a lista do que falta.</p>
 <p>Mande todo dia que medir. Se o celular quebrar ou sumir, o que não foi mandado se perde.</p>
 <p>Cada celular guarda só o que ele mediu. Combinem antes quem mede qual piquete, para não medir o mesmo duas vezes.</p>
+
+<h3 id="excluir">Excluir o que já foi enviado</h3>
+<ol><li>Confirme com a pessoa que o arquivo chegou e abriu. <b>Excluir não tem volta.</b></li><li>Toque em <b>Arquivo</b> e em <b>Excluir os já enviados</b>.</li><li>Confira a lista e desmarque o que quer manter no celular.</li><li>Toque no botão vermelho e confirme.</li></ol>
+<p>O que não foi enviado, ou mudou depois do envio, não entra na lista e fica no celular. A porteira também fica se estiver na cerca de um piquete que vai continuar.</p>
+<p>Ainda vai medir o piquete do lado? Espere para excluir: o app aproveita os cantos do vizinho.</p>
 
 <h2 id="problemas">8. Se der problema</h2>
 <table>
@@ -97,6 +107,7 @@ table{width:100%;border-collapse:collapse;font-size:17px}td,th{text-align:left;v
 <tr><td>Número vermelho ou "Sinal fraco"</td><td>Saia de baixo da árvore, segure o celular no alto e espere um minuto. Nos cantos, se não melhorar, dá para usar <b>Marcar assim mesmo</b>.</td></tr>
 <tr><td>"Já existe uma porteira aqui perto"</td><td>Se é a mesma, toque em <b>É a mesma</b>. Uma marcação vale para os dois piquetes.</td></tr>
 <tr><td>"Não dá para descontar"</td><td>Pode ter faltado um canto, ou o piquete já foi medido. Toque em <b>Voltar a medir</b> e confira.</td></tr>
+<tr><td>"Este item já existe e mudou"</td><td>O arquivo traz outra versão de algo que já está no celular. <b>Substituir</b> fica com a do arquivo. <b>Manter os dois</b> soma as duas áreas. <b>Não trazer</b> deixa como está. Na dúvida, toque em <b>Cancelar</b> e pergunte a quem mandou.</td></tr>
 <tr><td>O pasto sumiu do mapa</td><td>Você deve estar em outro projeto. Toque no nome do projeto, em cima do mapa, e escolha o pasto.</td></tr>
 <tr><td>"Sem GPS"</td><td>Toque nesse aviso. O app mostra onde ligar a localização.</td></tr>
 <tr><td>iPhone pede para desativar o modo avião</td><td>Pode fechar o aviso e continuar.</td></tr>

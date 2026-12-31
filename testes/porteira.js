@@ -20,7 +20,7 @@ const it=await banco(),pq=it.find(i=>i.type==='poly'),g=it.find(i=>i.type==='poi
 console.log('área',(G.area(pq.coords)/1e4).toFixed(3),'cantos',pq.coords.length,'porteira',g.name,g.larg,g.rumo,q.map(v=>v.toFixed(2)));
 assert(Math.abs(G.area(pq.coords)/6e4-1)<.002);assert.equal(g.larg,5);assert(Math.abs(q[0]-150)<.2&&Math.abs(q[1])<.1&&Math.abs(g.rumo-90)<.5);
 // KMZ ida e volta
-await p.evaluate(()=>Object.defineProperty(navigator,'canShare',{value:()=>false}));await p.locator('[data-t=arquivo]').click();const [d]=await Promise.all([p.waitForEvent('download'),B('Exportar tudo em KMZ')]);
+await p.evaluate(()=>Object.defineProperty(navigator,'canShare',{value:()=>false}));await p.locator('[data-t=arquivo]').click();const [d]=await Promise.all([p.waitForEvent('download'),B('Enviar o projeto inteiro')]);
 const volta=await p.evaluate(a=>Kml.read(new Uint8Array(a)).items,[...fs.readFileSync(await d.path())]);const v=volta.find(i=>i.type==='point');assert.deepEqual([v.kind,v.larg,v.rumo],['Porteira',5,g.rumo]);await B('Fechar');
 // porteira avulsa pelo menu Ponto
 await p.locator('[data-t=lista]').click();await B('Porteira 1');await B('Editar');await p.getByLabel('Largura aproximada').fill('3,5');await shot(4);await B(/^Salvar$/);await p.waitForTimeout(200);assert.equal((await banco()).find(i=>i.type==='point').larg,3.5);

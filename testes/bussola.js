@@ -10,4 +10,4 @@ await B('Ir até o ponto');await p.waitForTimeout(200);
 // apontando para leste verdadeiro: magnético = 90 - decl
 await p.evaluate(()=>{const m=(90-Libs.declinacao(-20.45,-54.6))%360;for(const n of ['deviceorientation','deviceorientationabsolute']){const e=new Event(n);e.webkitCompassHeading=m;e.webkitCompassAccuracy=5;window.dispatchEvent(e)}});
 await p.waitForTimeout(200);await p.screenshot({path:'testes/saida/bussola.png'});console.log('permissão em gesto:',await p.evaluate(()=>__ua));
-await B('Sair');await p.locator('[data-t=arquivo]').click();await B('Exportar tudo em KMZ');await p.waitForTimeout(200);console.log(await p.evaluate(()=>__s));await b.close()})()
+await B('Sair');await p.locator('[data-t=arquivo]').click();await B('Enviar o projeto inteiro');await p.waitForTimeout(200);console.log(await p.evaluate(()=>__s));await b.close()})()

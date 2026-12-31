@@ -43,6 +43,13 @@
       if (meta.cg_ok) try { base.ok = JSON.parse(meta.cg_ok); } catch (e) { /* ignora marcação corrompida */ }
       if (parseFloat(meta.cg_largura_m) > 0) base.larg = parseFloat(meta.cg_largura_m);
       if (meta.cg_rumo && isFinite(meta.cg_rumo)) base.rumo = +meta.cg_rumo;
+      if (/^[\w-]{1,64}$/.test(meta.cg_id || '')) base.gid = meta.cg_id;
+      if (meta.cg_medicao === 'percorrida') {                  // sem isto não dá para corrigir o lado da cerca no aparelho que recebe
+        base.how = 'track'; const o = parseFloat(meta.cg_desvio_m);
+        if (meta.cg_desvio) base.desvio = meta.cg_desvio;
+        if (Math.abs(o) <= 50) base.off = o; else if (meta.cg_desvio_m) base.semLado = 1;
+        if (meta.cg_sem_lado) base.semLado = 1;
+      }
       const geo = [];
       for (const g of all(pm, 'Point')) { const c = coords(txt(g, 'coordinates')); if (c.length) geo.push({ type: 'point', coords: [c[0]] }); }
       for (const g of all(pm, 'LineString')) { const c = coords(txt(g, 'coordinates')); if (c.length > 1) geo.push({ type: 'line', coords: c }); }
@@ -55,6 +62,7 @@
         const o = ring(kid(g, 'outerBoundaryIs'));
         if (o.length > 2) geo.push({ type: 'poly', coords: o, holes: kids(g, 'innerBoundaryIs').map(ring).filter(h => h.length > 2) });
       }
+      if (geo.length > 1) delete base.gid;                      // um marcador com várias formas vira vários itens
       geo.forEach((g, i) => items.push(Object.assign({}, base, g, { name: (base.name || 'Sem nome') + (geo.length > 1 ? ' (' + (i + 1) + ')' : '') })));
     }
     if (all(doc, 'NetworkLink').length) avisos.push('O arquivo contém link de rede (NetworkLink): o conteúdo remoto não foi importado.');
@@ -78,11 +86,18 @@
     const ring = r => `<LinearRing><coordinates>${c(r.concat([r[0]]))}</coordinates></LinearRing>`;
     const pm = it => {
       const d = [['cg_tipo', it.kind || '']];
+      if (it.gid || it.id) d.push(['cg_id', it.gid || it.id]);        // identificação fixa do item, a mesma em todo envio
       if (it.type === 'poly') d.push(['cg_area_ha', (Geo.area(it.coords, it.holes) / 1e4).toFixed(4)]);
       if (it.type !== 'point') d.push(['cg_comprimento_m', Geo.length(it.coords, it.type === 'poly').toFixed(1)]);
       if (it.pjn) d.push(['cg_projeto', it.pjn]);
       if (it.larg) d.push(['cg_largura_m', it.larg]);
       if (it.rumo != null) d.push(['cg_rumo', it.rumo]);
+      if (it.how === 'track') {
+        d.push(['cg_medicao', 'percorrida']);
+        if (it.off != null) d.push(['cg_desvio_m', it.off]);
+        if (it.desvio) d.push(['cg_desvio', it.desvio]);
+        if (it.semLado) d.push(['cg_sem_lado', 1]);
+      }
       if (it.ok && Object.keys(it.ok).length) d.push(['cg_ok', JSON.stringify(it.ok)]);
       const g = it.type === 'point' ? `<Point><coordinates>${c(it.coords)}</coordinates></Point>`
         : it.type === 'line' ? `<LineString><tessellate>1</tessellate><coordinates>${c(it.coords)}</coordinates></LineString>`
