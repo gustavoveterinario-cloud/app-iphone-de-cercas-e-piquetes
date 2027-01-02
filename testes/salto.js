@@ -4,7 +4,7 @@ const {chromium,devices}=require('playwright'),assert=require('assert');
 const volta=async(passos)=>{const c=await b.newContext({...devices['iPhone SE'],serviceWorkers:'block'}),p=await c.newPage();p.on('pageerror',e=>errs.push(e.message));p.on('dialog',d=>d.accept());
 await p.addInitScript(()=>{let cb,T=1.8e12;Date.now=()=>T;window.F=(x,y,dt)=>{T+=dt*1000;const q=Geo.local(-20.45,-54.6).ll([x,y]);cb({coords:{latitude:q[0],longitude:q[1],accuracy:4,speed:null,heading:null},timestamp:T})};Object.defineProperty(navigator,'geolocation',{value:{watchPosition:f=>{cb=f;return 1},clearWatch(){}}})});
 const B=t=>p.getByRole('button',{name:t}).first().click();
-await p.goto('http://127.0.0.1:8123/');await p.waitForTimeout(500);await B('Só quero olhar');await p.evaluate(()=>F(0,0,1));
+await p.goto('http://127.0.0.1:'+(process.argv[2]||8123)+'/');await p.waitForTimeout(500);await B('Só quero olhar');await p.evaluate(()=>F(0,0,1));
 await p.locator('[data-t=medir]').click();await B('Percorrer a cerca');await B('Em cima');await B('Começar a percorrer');
 await p.evaluate(l=>l.forEach(q=>F(...q)),passos);await p.waitForTimeout(300);
 const r=await p.evaluate(()=>new Promise(k=>{const r=indexedDB.open('cercas');r.onsuccess=()=>{const q=r.result.transaction('kv').objectStore('kv').get('rec');q.onsuccess=()=>{const P=q.result.pts,L=Geo.local(-20.45,-54.6);k({n:P.length,ha:Geo.area(P)/1e4,m:Geo.length(P,true),fim:L.xy(P.at(-1)),minY:Math.min(...P.map(q=>L.xy(q)[1]))})}}}));await c.close();return r};

@@ -39,6 +39,7 @@
       for (const [k, v] of data) k.startsWith('cg_') ? meta[k] = v : v && extra.push(k + ': ' + v);
       if (extra.length) base.desc = [base.desc, extra.join('\n')].filter(Boolean).join('\n');
       if (meta.cg_tipo) base.kind = meta.cg_tipo;
+      if (Date.parse(meta.cg_aprovado) > 0) base.ap = Date.parse(meta.cg_aprovado);
       if (meta.cg_projeto) base.pjn = meta.cg_projeto;
       if (meta.cg_ok) try { base.ok = JSON.parse(meta.cg_ok); } catch (e) { /* ignora marcação corrompida */ }
       if (parseFloat(meta.cg_largura_m) > 0) base.larg = parseFloat(meta.cg_largura_m);
@@ -68,7 +69,7 @@
     if (all(doc, 'NetworkLink').length) avisos.push('O arquivo contém link de rede (NetworkLink): o conteúdo remoto não foi importado.');
     if (all(doc, 'GroundOverlay').length) avisos.push('Imagens sobrepostas (GroundOverlay) foram ignoradas.');
     const D = all(doc, 'Document')[0];
-    return { items, avisos, nome: D ? txt(D, 'name') : '' };
+    return { items, avisos, nome: D ? txt(D, 'name') : '', oficial: !!D && kids(D, 'ExtendedData').some(e => kids(e, 'Data').some(d => d.getAttribute('name') === 'cg_oficial')) };
   }
   function read(u8) {
     if (u8[0] !== 0x50 || u8[1] !== 0x4B) return parseKml(decode(u8));
@@ -76,12 +77,12 @@
     const names = Object.keys(z);
     if (!names.length) throw new Error('Nenhum KML dentro do KMZ');
     const r = { items: [], avisos: [] };
-    for (const k of names) { const p = parseKml(decode(z[k])); r.items.push(...p.items); r.avisos.push(...p.avisos); r.nome = r.nome || p.nome; }
+    for (const k of names) { const p = parseKml(decode(z[k])); r.items.push(...p.items); r.avisos.push(...p.avisos); r.nome = r.nome || p.nome; r.oficial = names.length === 1 && p.oficial; }
     return r;
   }
 
   const esc = s => String(s == null ? '' : s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  function build(items, docName) {
+  function build(items, docName, oficial) {
     const c = a => a.map(p => p[1].toFixed(8) + ',' + p[0].toFixed(8) + ',0').join(' ');
     const ring = r => `<LinearRing><coordinates>${c(r.concat([r[0]]))}</coordinates></LinearRing>`;
     const pm = it => {
@@ -89,6 +90,7 @@
       if (it.gid || it.id) d.push(['cg_id', it.gid || it.id]);        // identificação fixa do item, a mesma em todo envio
       if (it.type === 'poly') d.push(['cg_area_ha', (Geo.area(it.coords, it.holes) / 1e4).toFixed(4)]);
       if (it.type !== 'point') d.push(['cg_comprimento_m', Geo.length(it.coords, it.type === 'poly').toFixed(1)]);
+      if (it.ap) d.push(['cg_aprovado', new Date(it.ap).toISOString()]);
       if (it.pjn) d.push(['cg_projeto', it.pjn]);
       if (it.larg) d.push(['cg_largura_m', it.larg]);
       if (it.rumo != null) d.push(['cg_rumo', it.rumo]);
@@ -106,12 +108,12 @@
     };
     const folder = (n, t) => { const l = items.filter(i => i.type === t); return l.length ? `<Folder><name>${n}</name>\n${l.map(pm).join('\n')}\n</Folder>\n` : ''; };
     return `<?xml version="1.0" encoding="UTF-8"?>
-<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${esc(docName)}</name>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${esc(docName)}</name>${oficial ? '<ExtendedData><Data name="cg_oficial"><value>1</value></Data></ExtendedData>' : ''}
 <Style id="poly"><LineStyle><color>ff00d7ff</color><width>3</width></LineStyle><PolyStyle><color>4000d7ff</color></PolyStyle></Style>
 <Style id="line"><LineStyle><color>ff2a4bff</color><width>3</width></LineStyle></Style>
 <Style id="point"><IconStyle><scale>1.1</scale></IconStyle></Style>
 ${folder('Piquetes', 'poly')}${folder('Cercas', 'line')}${folder('Pontos', 'point')}</Document></kml>`;
   }
-  const kmz = (items, name) => Libs.zipSync({ 'doc.kml': Libs.strToU8(build(items, name)) }, { level: 6 });
+  const kmz = (items, name, oficial) => Libs.zipSync({ 'doc.kml': Libs.strToU8(build(items, name, oficial)) }, { level: 6 });
   window.Kml = { read, parseKml, build, kmz };
 })();

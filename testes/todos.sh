@@ -7,7 +7,7 @@ roda geo python3 testes/geo.py
 for t in desvio rabo; do roda $t node testes/$t.js; done
 python3 testes/servidor.py > /dev/null 2>&1 & S=$!
 trap 'kill $S 2>/dev/null' EXIT; sleep 1
-for t in bussola lado porteira campo medidas volta padrao manual corredor projetos enviar importar repasse android salto canto; do roda $t node testes/$t.js; done
+for t in bussola lado porteira campo medidas volta padrao manual corredor projetos aprovar enviar importar repasse android salto canto; do roda $t node testes/$t.js; done
 roda e2e node testes/e2e.js $S     # derruba o servidor para testar sem internet: sempre por último
 [ -z "$falhas" ] || { echo "Falharam:$falhas"; exit 1; }
 echo "Todos passaram"
